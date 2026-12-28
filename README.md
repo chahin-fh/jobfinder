@@ -59,6 +59,10 @@ Run the SQL files in the Supabase SQL editor, in order:
   ambiguous `category_id` resolution in the matching function.
 7. `src/lib/server/migrations/007_engagement_proposal_notifications.sql` — alerts
   the other participant when terms are proposed or updated.
+8. `src/lib/server/migrations/008_security_and_matching_fixes.sql` — **required**:
+   makes the directory views read-only, stops users editing their own admin and
+   verified flags or forging messages, reviews and signatures, and fixes repeat
+   matches.
 
 > Migration 005 deletes duplicate matches before adding the uniqueness index (it
 > cascades to their chat messages), so take a backup first if the database
@@ -75,6 +79,23 @@ WHERE id = (SELECT id FROM auth.users WHERE email = 'you@example.com');
 
 Set `RESEND_API_KEY` (and optionally `RESEND_FROM`). Without it the app sends no
 email and only uses in-app notifications — nothing breaks.
+
+## Setting up the newer features
+
+1. **Database:** run `src/lib/server/migrations/009_features.sql` in the Supabase SQL Editor (after 008), **before** deploying this code.
+2. **Password reset:** in Supabase → Authentication → URL Configuration, set the Site URL and add `https://<your-domain>/auth/callback` (and `http://localhost:5173/auth/callback` for local work) to the Redirect URLs.
+3. **Payments (optional, off until configured):** enable Stripe Connect, then set these server variables in `.env` / Vercel. Never prefix them with `VITE_`.
+
+   | Variable | Value |
+   |---|---|
+   | `STRIPE_SECRET_KEY` | your Stripe secret key (start with a test-mode key) |
+   | `STRIPE_WEBHOOK_SECRET` | signing secret of the webhook below |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key (lets the server record payments) |
+   | `STRIPE_FEE_PERCENT` | optional platform fee, 0-30 |
+
+   Add a webhook endpoint `https://<your-domain>/api/stripe/webhook` for `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+
+   The client pays the platform; the money is transferred to the freelancer when the client releases it. Admins can refund a held payment from the dashboard. Holding money for others has legal and tax implications in many countries, so check Stripe's terms for your country before going live.
 
 ## Scripts
 

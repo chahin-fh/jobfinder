@@ -1,28 +1,39 @@
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { messages } from '$lib/stores/messages.svelte';
+	import AppNav from '$lib/components/AppNav.svelte';
 	import ConversationList from '$lib/components/ConversationList.svelte';
 	import MessengerChat from '$lib/components/MessengerChat.svelte';
-	import NotificationBell from '$lib/components/NotificationBell.svelte';
-	import { initials } from '$lib/utils';
 
-	const user = $derived($page.data.session?.user);
-
-	$effect(() => {
-		// Needed so the store can tell your own messages apart from the other side's.
-		messages.currentUserId = user?.id ?? null;
-		messages.loadConversations($page.url.searchParams.get('match') ?? undefined);
-	});
-
+	// Runs on arrival and when a link changes `?match=`, not when the store changes,
+	// so the mobile back button can close a thread.
 	$effect(() => {
 		const matchId = $page.url.searchParams.get('match');
-		if (
-			matchId &&
-			messages.conversations.some((conversation) => conversation.id === matchId) &&
-			messages.activeConversationId !== matchId
-		) {
-			messages.setActiveConversation(matchId);
-		}
+		const userId = $page.data.user?.id ?? null;
+		untrack(async () => {
+			// Needed so the store can tell your own messages apart from the other side's.
+			messages.currentUserId = userId;
+			await messages.loadConversations({ silent: messages.conversations.length > 0 });
+			if (
+				matchId &&
+				messages.activeConversationId !== matchId &&
+				messages.conversations.some((c) => c.id === matchId)
+			) {
+				messages.setActiveConversation(matchId);
+			}
+		});
+	});
+
+	// Polling backs up Realtime.
+	onMount(() => {
+		const thread = setInterval(() => messages.refreshMessages(), 4000);
+		const list = setInterval(() => messages.loadConversations({ silent: true }), 12_000);
+		return () => {
+			clearInterval(thread);
+			clearInterval(list);
+			messages.clearActive();
+		};
 	});
 </script>
 
@@ -31,43 +42,7 @@
 </svelte:head>
 
 <div class="messenger-layout">
-	<!-- Top Navigation Bar -->
-	<nav class="top-nav">
-		<div class="nav-inner">
-			<a class="nav-logo" href="/app" title="Back to app">
-				<div class="nav-logo-badge">🔍</div>
-				<span class="nav-logo-text">JobFinder</span>
-			</a>
-
-			<div class="nav-tabs">
-				<a href="/messages" class="nav-tab active">
-					<span class="tab-icon">💬</span>
-					Messages
-				</a>
-				<a href="/freelancers" class="nav-tab">
-					<span class="tab-icon">🧑‍💻</span>
-					Freelancers
-				</a>
-				<a href="/app" class="nav-tab">
-					<span class="tab-icon">🏠</span>
-					Home
-				</a>
-				<a href="/profile" class="nav-tab">
-					<span class="tab-icon">👤</span>
-					Profile
-				</a>
-			</div>
-
-			<div class="nav-user">
-				<NotificationBell />
-				{#if user}
-					<div class="nav-avatar">
-						{initials(user.user_metadata?.name ?? user.email ?? 'U')}
-					</div>
-				{/if}
-			</div>
-		</div>
-	</nav>
+	<AppNav />
 
 	<!-- Main Messenger Content -->
 	<div class="messenger-content">
@@ -87,149 +62,33 @@
 
 <style>
 	.messenger-layout {
-		min-height: 100vh;
+		height: 100dvh;
 		display: flex;
 		flex-direction: column;
 		background: var(--bg);
+		padding-bottom: var(--tabbar-h);
 	}
 
-	/* Top Navigation */
-	.top-nav {
-		position: sticky;
-		top: 0;
-		z-index: 50;
-		background: rgba(6, 10, 23, 0.85);
-		backdrop-filter: blur(16px);
-		-webkit-backdrop-filter: blur(16px);
-		border-bottom: 1px solid var(--border);
-	}
-
-	.top-nav::after {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: -1px;
-		height: 1px;
-		background: linear-gradient(90deg, transparent, rgba(91, 140, 255, 0.35), transparent);
-	}
-
-	.nav-inner {
-		max-width: 1400px;
-		margin: 0 auto;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0.65rem 1.25rem;
-	}
-
-	.nav-logo {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		text-decoration: none;
-	}
-
-	.nav-logo-badge {
-		width: 36px;
-		height: 36px;
-		border-radius: 10px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 1.1rem;
-		background: linear-gradient(135deg, #ffd700, #ff9d2e);
-		box-shadow: 0 4px 14px -4px var(--gold-glow);
-	}
-
-	.nav-logo-text {
-		font-family: var(--font-display);
-		font-size: 1.1rem;
-		font-weight: 700;
-		color: var(--text);
-		letter-spacing: 0.3px;
-	}
-
-	.nav-tabs {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-	}
-
-	.nav-tab {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.5rem 1rem;
-		border-radius: 999px;
-		text-decoration: none;
-		font-size: 0.85rem;
-		font-weight: 500;
-		color: var(--text-3);
-		transition: all 0.2s ease;
-	}
-
-	.nav-tab:hover {
-		background: var(--surface);
-		color: var(--text-2);
-	}
-
-	.nav-tab.active {
-		background: rgba(91, 140, 255, 0.12);
-		color: #5b8cff;
-		font-weight: 600;
-	}
-
-	.tab-icon {
-		font-size: 0.95rem;
-	}
-
-	.nav-user {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.nav-avatar {
-		width: 34px;
-		height: 34px;
-		border-radius: 50%;
-		background: linear-gradient(135deg, #ffd700, #ffb800);
-		color: #0a0e1a;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 0.72rem;
-		font-weight: 700;
-		font-family: var(--font-display);
-		cursor: pointer;
-		transition: transform 0.2s ease;
-	}
-
-	.nav-avatar:hover {
-		transform: scale(1.08);
-	}
-
-	/* Main Content */
 	.messenger-content {
 		flex: 1;
+		min-height: 0;
 		display: flex;
 		justify-content: center;
-		padding: 0;
 	}
 
 	.messenger-container {
 		width: 100%;
-		max-width: 1400px;
+		max-width: 1200px;
 		display: flex;
-		height: calc(100vh - 58px);
 		overflow: hidden;
+		border-right: 1px solid var(--border);
 	}
 
 	.sidebar {
-		width: 380px;
+		width: 360px;
 		flex-shrink: 0;
 		overflow: hidden;
+		border-left: 1px solid var(--border);
 	}
 
 	.chat-area {
@@ -238,51 +97,20 @@
 		overflow: hidden;
 	}
 
-	/* Mobile responsive */
-	@media (max-width: 768px) {
-		.nav-tabs {
-			gap: 0;
-		}
-
-		.nav-tab {
-			padding: 0.4rem 0.6rem;
-			font-size: 0.78rem;
-		}
-
-		.nav-logo-text {
-			display: none;
-		}
-
-		.messenger-container {
-			flex-direction: column;
-		}
-
+	@media (max-width: 760px) {
 		.sidebar {
 			width: 100%;
-			height: 100%;
-			display: none;
 		}
 
-		.messenger-container.has-active .sidebar {
-			display: none;
-		}
-
-		.messenger-container:not(.has-active) .sidebar {
-			display: block;
-		}
-
+		.messenger-container.has-active .sidebar,
 		.messenger-container:not(.has-active) .chat-area {
 			display: none;
 		}
-
-		.messenger-container.has-active .chat-area {
-			display: block;
-		}
 	}
 
-	@media (min-width: 769px) and (max-width: 1024px) {
+	@media (min-width: 761px) and (max-width: 1024px) {
 		.sidebar {
-			width: 320px;
+			width: 300px;
 		}
 	}
 </style>

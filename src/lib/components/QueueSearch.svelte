@@ -41,6 +41,11 @@
 		<span class="dot" style="animation-delay: 0.3s"></span>
 	</div>
 
+	{#if queue.searchTime >= 5}
+		<p class="search-sub">Don't want to wait? We'll tell you when someone shows up.</p>
+		<button class="btn btn-gold" onclick={() => queue.notifyMe()}>Notify me instead</button>
+	{/if}
+
 	<button class="cancel-btn" onclick={() => queue.cancelSearch()}>
 		Cancel Search
 	</button>

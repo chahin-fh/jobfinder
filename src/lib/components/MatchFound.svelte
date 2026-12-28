@@ -1,5 +1,21 @@
 <script lang="ts">
 	import { queue } from '$lib/stores/queue.svelte';
+	import MatchBrief from '$lib/components/MatchBrief.svelte';
+	import SafetyActions from '$lib/components/SafetyActions.svelte';
+
+	let skipping = $state(false);
+	let error = $state('');
+
+	async function skip() {
+		skipping = true;
+		error = '';
+		const res = await fetch(`/api/matches/${queue.matchResult?.chatId}/skip`, {
+			method: 'POST'
+		}).catch(() => null);
+		skipping = false;
+		if (res?.ok) await queue.searchAgain();
+		else error = (await res?.json().catch(() => null))?.error ?? 'Could not skip this match';
+	}
 </script>
 
 <div class="match-found">
@@ -38,6 +54,23 @@
 		</div>
 	</div>
 
+	{#if queue.matchResult}
+		<div class="brief-wrap"><MatchBrief matchId={queue.matchResult.chatId} /></div>
+	{/if}
+
+	<div class="choices">
+		<button class="btn" onclick={skip} disabled={skipping}>Skip, find someone else</button>
+		{#if queue.matchResult}
+			<SafetyActions
+				userId={queue.matchResult.matchedUserId}
+				name={queue.matchResult.matchedName}
+				matchId={queue.matchResult.chatId}
+				onClosed={() => queue.searchAgain()}
+			/>
+		{/if}
+	</div>
+	{#if error}<p class="skip-error" role="alert">{error}</p>{/if}
+
 	<button class="chat-btn" onclick={() => queue.startChat()}>
 		Start Chat
 		<span class="chat-arrow">💬</span>
@@ -45,6 +78,22 @@
 </div>
 
 <style>
+	.brief-wrap {
+		width: 100%;
+		max-width: 420px;
+	}
+
+	.choices {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+	}
+
+	.skip-error {
+		color: var(--danger);
+		font-size: 0.82rem;
+	}
+
 	.match-found {
 		display: flex;
 		flex-direction: column;

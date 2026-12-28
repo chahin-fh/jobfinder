@@ -19,6 +19,10 @@
 	}
 
 	:global(:root) {
+		color-scheme: dark;
+		accent-color: #ffd700;
+		--nav-h: 60px;
+		--tabbar-h: 0px;
 		--bg: #060a17;
 		--bg-elevated: #0b1122;
 		--surface: #0e1529;
@@ -69,7 +73,76 @@
 		font-family: var(--font-body);
 	}
 
-	::selection {
+	/* Shared form and button styles for newer screens. */
+	:global(.btn) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.4rem;
+		padding: 0.6rem 1.1rem;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--border-strong);
+		background: transparent;
+		color: var(--text-2);
+		font-size: 0.85rem;
+		font-weight: 600;
+		text-decoration: none;
+		cursor: pointer;
+	}
+
+	:global(.btn:hover:not(:disabled)) {
+		color: var(--text);
+		border-color: var(--gold);
+	}
+
+	:global(.btn:disabled) {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	:global(.btn-gold),
+	:global(.btn-gold:hover:not(:disabled)) {
+		background: linear-gradient(135deg, var(--gold), var(--gold-2));
+		border-color: transparent;
+		color: #0a0e1a;
+	}
+
+	:global(.input) {
+		width: 100%;
+		background: rgba(6, 10, 23, 0.75);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		padding: 0.6rem 0.75rem;
+		color: var(--text);
+		font: inherit;
+		font-size: 0.9rem;
+		resize: vertical;
+	}
+
+	:global(.input:focus) {
+		outline: none;
+		border-color: var(--gold);
+	}
+
+	:global(.panel-card) {
+		background: linear-gradient(160deg, rgba(19, 28, 52, 0.9), rgba(10, 15, 30, 0.95));
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		padding: 1.25rem;
+	}
+
+	:global(:focus-visible) {
+		outline: 2px solid var(--gold);
+		outline-offset: 2px;
+	}
+
+	@media (max-width: 760px) {
+		:global(:root) {
+			--tabbar-h: 58px;
+		}
+	}
+
+	:global(::selection) {
 		background: rgba(255, 215, 0, 0.35);
 		color: #fff;
 	}

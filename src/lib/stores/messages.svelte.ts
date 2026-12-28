@@ -1,5 +1,6 @@
 import type { Conversation, MessengerMessage } from '$lib/types';
 import { subscribeToInserts } from '$lib/realtime';
+import { mergeMessages } from '$lib/merge';
 
 interface RawMessage {
 	id: string;
@@ -35,20 +36,28 @@ class MessagesStore {
 		);
 	}
 
-	async loadConversations(matchId?: string) {
-		this.loading = true;
-		this.error = '';
+	/** `silent` refreshes in the background: no spinner, errors keep the old list. */
+	async loadConversations({ silent = false } = {}) {
+		if (!silent) {
+			this.loading = true;
+			this.error = '';
+		}
 		try {
-			const query = matchId ? `?match=${encodeURIComponent(matchId)}` : '';
-			const res = await fetch(`/api/messages${query}`);
+			const res = await fetch('/api/messages');
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error ?? 'Could not load conversations');
-			this.conversations = data.conversations ?? [];
+			const next: Conversation[] = data.conversations ?? [];
+			// The open thread is being read right now.
+			const open = next.find((c) => c.id === this.activeConversationId);
+			if (open) open.unreadCount = 0;
+			if (this.activeConversationId && !open) this.clearActive();
+			this.conversations = next;
 		} catch (err) {
-			this.error = err instanceof Error ? err.message : 'Could not load conversations';
-			this.conversations = [];
+			if (!silent) {
+				this.error = err instanceof Error ? err.message : 'Could not load conversations';
+			}
 		} finally {
-			this.loading = false;
+			if (!silent) this.loading = false;
 		}
 	}
 
@@ -58,42 +67,46 @@ class MessagesStore {
 		this.activeConversationId = conversationId;
 		this.messages = [];
 		this.error = '';
-		const conversation = this.conversations.find((c) => c.id === conversationId);
-		if (conversation && conversation.status !== 'confirmed') return;
 
-		try {
-			const res = await fetch(`/api/matches/${conversationId}/messages`);
-			const data = await res.json().catch(() => ({}));
-			if (!res.ok) throw new Error(data.error ?? 'Could not load this conversation');
-
-			this.messages = ((data.messages ?? []) as RawMessage[]).map((m) => this.toMessage(m));
-
-			const conv = this.conversations.find((c) => c.id === conversationId);
-			if (conv && data.status) conv.status = data.status;
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : 'Could not load this conversation';
-		}
+		await this.refreshMessages();
+		if (this.activeConversationId !== conversationId) return;
 
 		this.markRead(conversationId);
 		this.subscribe(conversationId);
 	}
 
+	/** Re-reads the open thread; also the fallback when Realtime is unavailable. */
+	async refreshMessages() {
+		const conversationId = this.activeConversationId;
+		if (!conversationId) return;
+
+		try {
+			const res = await fetch(`/api/matches/${conversationId}/messages`);
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error ?? 'Could not load this conversation');
+			// The user may have switched threads while this was loading.
+			if (this.activeConversationId !== conversationId) return;
+
+			const before = this.messages.length;
+			this.messages = mergeMessages(
+				this.messages,
+				((data.messages ?? []) as RawMessage[]).map((m) => this.toMessage(m))
+			);
+			if (before && this.messages.length > before) this.markRead(conversationId);
+
+			const conv = this.conversations.find((c) => c.id === conversationId);
+			if (conv && data.status) conv.status = data.status;
+		} catch (err) {
+			if (this.activeConversationId === conversationId && this.messages.length === 0) {
+				this.error = err instanceof Error ? err.message : 'Could not load this conversation';
+			}
+		}
+	}
+
 	/** `status` is refreshed by the engagement panel. */
 	setConversationStatus(conversationId: string, status: string) {
 		const conv = this.conversations.find((c) => c.id === conversationId);
-		if (!conv) return;
-
-		const wasConfirmed = conv.status === 'confirmed';
-		conv.status = status;
-		if (this.activeConversationId === conversationId) {
-			if (status === 'confirmed' && !wasConfirmed) {
-				this.loadMessages(conversationId);
-			} else if (status !== 'confirmed' && wasConfirmed) {
-				this.unsubscribe?.();
-				this.unsubscribe = null;
-				this.messages = [];
-			}
-		}
+		if (conv) conv.status = status;
 	}
 
 	private toMessage(m: RawMessage): MessengerMessage {
@@ -186,11 +199,13 @@ class MessagesStore {
 			}
 
 			const data = await res.json();
-			if (data.message) {
-				// Swap the optimistic row for the stored one.
-				this.messages = this.messages.map((m) =>
-					m.id === optimistic.id ? this.toMessage(data.message) : m
-				);
+			if (data.message && this.activeConversationId === conversationId) {
+				// Swap the optimistic row for the stored one (Realtime may have beaten us).
+				this.messages = this.messages.some((m) => m.id === data.message.id)
+					? this.messages.filter((m) => m.id !== optimistic.id)
+					: this.messages.map((m) =>
+							m.id === optimistic.id ? this.toMessage(data.message) : m
+						);
 			}
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : 'Message failed to send';
@@ -199,6 +214,26 @@ class MessagesStore {
 				m.id === optimistic.id ? { ...m, id: `failed-${m.id}` } : m
 			);
 		}
+	}
+
+	retry(messageId: string) {
+		const failed = this.messages.find((m) => m.id === messageId);
+		if (!failed) return;
+		this.messages = this.messages.filter((m) => m.id !== messageId);
+		void this.sendMessage(failed.text);
+	}
+
+	reset() {
+		this.clearActive();
+		this.conversations = [];
+		this.currentUserId = null;
+		this.searchQuery = '';
+		this.error = '';
+	}
+
+	removeConversation(id: string) {
+		if (this.activeConversationId === id) this.clearActive();
+		this.conversations = this.conversations.filter((c) => c.id !== id);
 	}
 
 	setActiveConversation(id: string) {

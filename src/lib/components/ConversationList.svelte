@@ -3,9 +3,7 @@
 	import { initials } from '$lib/utils';
 
 	let searchInput = $state('');
-	const conversations = $derived(
-		messages.filteredConversations.filter((conversation) => conversation.status === 'confirmed')
-	);
+	const conversations = $derived(messages.filteredConversations);
 
 	function handleSearch() {
 		messages.setSearch(searchInput);
@@ -40,8 +38,9 @@
 		{:else if conversations.length === 0}
 			<div class="empty-state">
 				<span class="empty-icon">💬</span>
-				<p class="empty-text">No agreed chats yet</p>
-				<p class="empty-sub">A chat opens after both sides agree to the terms</p>
+				<p class="empty-text">{searchInput ? 'No conversation matches that search' : 'No matches yet'}</p>
+				<p class="empty-sub">Start a search and your matches will show up here</p>
+				<a class="empty-cta" href="/app">Find a match</a>
 			</div>
 		{:else}
 			{#each conversations as conv (conv.id)}
@@ -71,6 +70,11 @@
 						</div>
 						<div class="conv-bottom-row">
 							<span class="conv-category">{conv.categoryIcon} {conv.category}</span>
+							{#if conv.status === 'confirmed'}
+								<span class="conv-state agreed">✓ Agreed</span>
+							{:else}
+								<span class="conv-state">Terms pending</span>
+							{/if}
 							{#if conv.unreadCount > 0}
 								<span class="unread-badge">{conv.unreadCount}</span>
 							{/if}
@@ -290,6 +294,7 @@
 		justify-content: center;
 		padding: 0 0.3rem;
 		flex-shrink: 0;
+		margin-left: auto;
 	}
 
 	.conv-preview {
@@ -341,6 +346,28 @@
 	.empty-sub {
 		font-size: 0.8rem;
 		color: var(--text-3);
+	}
+
+	.conv-state {
+		font-size: 0.66rem;
+		font-weight: 600;
+		color: var(--gold);
+		white-space: nowrap;
+	}
+
+	.conv-state.agreed {
+		color: var(--success);
+	}
+
+	.empty-cta {
+		margin-top: 0.75rem;
+		padding: 0.55rem 1.2rem;
+		border-radius: 999px;
+		background: linear-gradient(135deg, var(--gold), var(--gold-2));
+		color: #0a0e1a;
+		font-size: 0.82rem;
+		font-weight: 700;
+		text-decoration: none;
 	}
 
 	@keyframes spin {

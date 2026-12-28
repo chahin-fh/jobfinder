@@ -7,6 +7,7 @@ class NotificationsStore {
 	loaded = $state(false);
 
 	private unsubscribe: (() => void) | null = null;
+	private poll: ReturnType<typeof setInterval> | null = null;
 
 	get unread() {
 		return this.items.filter((n) => !n.read_at).length;
@@ -14,23 +15,28 @@ class NotificationsStore {
 
 	async load() {
 		this.loading = true;
+		this.subscribe();
+		await this.refresh();
+		this.loading = false;
+		this.loaded = true;
+	}
+
+	private async refresh() {
 		try {
 			const res = await fetch('/api/notifications');
 			const data = await res.json().catch(() => ({}));
 			if (res.ok) this.items = data.notifications ?? [];
 		} catch {
-			this.items = [];
-		} finally {
-			this.loading = false;
-			this.loaded = true;
+			/* keep what we have */
 		}
-
-		this.subscribe();
 	}
 
 	/** Realtime delivery means the badge updates without a refresh. */
 	private subscribe() {
 		if (this.unsubscribe) return;
+
+		// Fallback for when Realtime is unavailable.
+		this.poll = setInterval(() => void this.refresh(), 30_000);
 
 		this.unsubscribe = subscribeToInserts<AppNotification>(
 			'notifications',
@@ -76,6 +82,14 @@ class NotificationsStore {
 	stop() {
 		this.unsubscribe?.();
 		this.unsubscribe = null;
+		if (this.poll) clearInterval(this.poll);
+		this.poll = null;
+	}
+
+	reset() {
+		this.stop();
+		this.items = [];
+		this.loaded = false;
 	}
 }
 

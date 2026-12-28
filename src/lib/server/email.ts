@@ -56,3 +56,11 @@ export async function emailMatchPartner(
 
 	return sendEmail({ to: other.email, subject: opts.subject, text: opts.text });
 }
+
+/** Tells the person who was waiting that they've been matched. */
+export function announceMatch(supabase: SupabaseClient, matchId: string, origin: string) {
+	return emailMatchPartner(supabase, matchId, {
+		subject: 'You have a new match on JobFinder',
+		text: `Someone matched with you. Say hello: ${origin}/messages?match=${matchId}`
+	});
+}

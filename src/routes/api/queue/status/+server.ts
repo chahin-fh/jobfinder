@@ -8,7 +8,7 @@ export async function GET(event: RequestEvent) {
 
 	const { data, error } = await supabase
 		.from('queue_entries')
-		.select('id, role, category_ids, status, created_at, expires_at')
+		.select('id, role, category_ids, status, created_at, expires_at, notify')
 		.eq('user_id', user.id)
 		.eq('status', 'waiting')
 		.order('created_at', { ascending: false })

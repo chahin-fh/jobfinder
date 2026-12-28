@@ -36,23 +36,16 @@
 		}
 
 		if (data.session) {
-			queue.user = {
-				id: data.user!.id,
-				name: name.trim(),
-				email: data.user!.email!
-			};
 			await invalidateAll();
-			queue.step = 'role';
+		} else if (data.user && data.user.identities?.length === 0) {
+			// Supabase hides "email taken" behind a user with no identities.
+			error = 'An account with this email already exists. Sign in instead.';
 		} else if (data.user) {
 			// Email confirmation is switched on: the account exists but there is no
 			// session yet. Entering the app would leave every API call at 401, so ask
 			// the user to confirm their email and sign in instead.
 			notice = 'Account created! Confirm your email address, then sign in to continue.';
 		}
-	}
-
-	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') handleSignup();
 	}
 </script>
 
@@ -91,7 +84,6 @@
 						type="text"
 						placeholder="John Doe"
 						bind:value={name}
-						onkeydown={handleKeydown}
 						disabled={loading}
 						autocomplete="name"
 					/>
@@ -107,7 +99,6 @@
 						type="email"
 						placeholder="you@example.com"
 						bind:value={email}
-						onkeydown={handleKeydown}
 						disabled={loading}
 						autocomplete="email"
 					/>
@@ -124,7 +115,6 @@
 							type={showPassword ? 'text' : 'password'}
 							placeholder="••••••••"
 							bind:value={password}
-							onkeydown={handleKeydown}
 							disabled={loading}
 							autocomplete="new-password"
 						/>
@@ -139,7 +129,6 @@
 							type={showPassword ? 'text' : 'password'}
 							placeholder="••••••••"
 							bind:value={confirmPassword}
-							onkeydown={handleKeydown}
 							disabled={loading}
 							autocomplete="new-password"
 						/>

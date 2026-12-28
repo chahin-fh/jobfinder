@@ -6,11 +6,15 @@ export async function POST(event: RequestEvent) {
 	if (!auth) return unauthorized();
 	const { supabase, user } = auth;
 
-	const { error } = await supabase
+	// Signing out keeps "notify me" alerts; cancelling a search removes them.
+	const body = await event.request.json().catch(() => ({}));
+	let query = supabase
 		.from('queue_entries')
 		.update({ status: 'cancelled' })
 		.eq('user_id', user.id)
 		.eq('status', 'waiting');
+	if (body.keepAlerts === true) query = query.eq('notify', false);
+	const { error } = await query;
 
 	if (error) {
 		return json({ error: error.message }, { status: 500 });

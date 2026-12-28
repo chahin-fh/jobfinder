@@ -26,10 +26,19 @@ export async function GET(event: RequestEvent) {
 		.limit(limit);
 
 	if (q) {
-		const escaped = q.replace(/[%_\\]/g, '\\$&');
-		query = query.or(
-			`name.ilike.%${escaped}%,title.ilike.%${escaped}%,location.ilike.%${escaped}%`
-		);
+		// Commas, brackets and quotes are syntax inside `.or()`, so drop them.
+		const escaped = q.replace(/[,()"*]/g, ' ').replace(/[%_\\]/g, '\\$&');
+		const { data: bySkill } = await supabase
+			.from('public_skills')
+			.select('profile_id')
+			.ilike('name', `%${escaped}%`)
+			.limit(100);
+
+		const filters = ['name', 'title', 'location'].map((col) => `${col}.ilike.%${escaped}%`);
+		const skillIds = [...new Set((bySkill ?? []).map((s: any) => s.profile_id))];
+		if (skillIds.length) filters.push(`id.in.(${skillIds.join(',')})`);
+
+		query = query.or(filters.join(','));
 	}
 
 	const { data, error } = await query;

@@ -127,6 +127,11 @@ export async function PUT(event: RequestEvent) {
 		return json({ error: profileError.message }, { status: 500 });
 	}
 
+	// The header and emails read the auth display name, so keep it in step.
+	if (name !== user.user_metadata?.name) {
+		await supabase.auth.updateUser({ data: { name } });
+	}
+
 	// Replace child lists (delete-all + re-insert keeps ordering simple).
 	// profile_reviews is deliberately excluded: reviews are written by the
 	// counterparty and mirrored in by a database trigger.

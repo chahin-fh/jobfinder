@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { untrack } from 'svelte';
+	import PaymentPanel from '$lib/components/PaymentPanel.svelte';
 	import { agreementState } from '$lib/engagement';
 	import { formatMoney } from '$lib/format';
 	import type { Engagement, UserRole } from '$lib/types';
@@ -23,13 +26,21 @@
 
 	$effect(() => {
 		void matchId;
-		load();
+		untrack(() => load());
+		// Pick up the other side's proposal or signature without a refresh.
+		const timer = setInterval(() => {
+			const typing = editing && (engagement !== null || scope.trim() !== '');
+			if (!busy && !typing && !loading && !sig.bothAgreed) load(true);
+		}, 5000);
+		return () => clearInterval(timer);
 	});
 
-	async function load() {
+	async function load(silent = false) {
 		if (!matchId) return;
-		loading = true;
-		error = '';
+		if (!silent) {
+			loading = true;
+			error = '';
+		}
 
 		try {
 			const res = await fetch(`/api/matches/${matchId}/engagement`);
@@ -46,10 +57,11 @@
 			} else {
 				editing = true;
 			}
+			if (silent && data.matchStatus) onStatusChange?.(data.matchStatus);
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Could not load the agreement';
+			if (!silent) error = err instanceof Error ? err.message : 'Could not load the agreement';
 		} finally {
-			loading = false;
+			if (!silent) loading = false;
 		}
 	}
 
@@ -64,6 +76,7 @@
 				body: JSON.stringify(body)
 			});
 			const data = await res.json().catch(() => ({}));
+			if (res.status === 409) await load(true);
 			if (!res.ok) throw new Error(data.error ?? 'Could not save the agreement');
 
 			engagement = data.engagement ?? null;
@@ -72,7 +85,9 @@
 			if (body.action === 'propose') onStatusChange?.('chatting');
 			if (data.bothAgreed) {
 				onStatusChange?.('confirmed');
-				await goto(`/messages?match=${encodeURIComponent(matchId)}`);
+				if ($page.url.pathname !== '/messages') {
+					await goto(`/messages?match=${encodeURIComponent(matchId)}`);
+				}
 			}
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Could not save the agreement';
@@ -153,12 +168,15 @@
 					</button>
 					<button
 						class="btn-primary"
-						onclick={() => post({ action: 'agree' })}
+						onclick={() => post({ action: 'agree', updated_at: engagement?.updated_at })}
 						disabled={busy || sig.iAgreed}
 					>
 						{sig.iAgreed ? '✓ You agreed' : busy ? 'Saving…' : 'Agree to terms'}
 					</button>
 				</div>
+				{#if sig.bothAgreed}
+					<PaymentPanel {matchId} />
+				{/if}
 			</div>
 		{/if}
 	{/if}

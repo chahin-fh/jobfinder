@@ -1,16 +1,15 @@
 import type { UserRole, AuthUser, MatchResult, ChatMessage, AppStep, Category } from '$lib/types';
+import { invalidateAll } from '$app/navigation';
 import { createClient } from '$lib/supabase';
+import { messages as messenger } from '$lib/stores/messages.svelte';
+import { notifications } from '$lib/stores/notifications.svelte';
+import { mergeMessages } from '$lib/merge';
 import { subscribeToInserts } from '$lib/realtime';
-import { categories as fallbackCategories } from '$lib/data/categories';
 
-interface MatchRow {
+interface SessionUser {
 	id: string;
-	client_id: string;
-	freelancer_id: string;
-	category: Category;
-	created_at: string;
-	client?: { id: string; name: string };
-	freelancer?: { id: string; name: string };
+	email?: string;
+	user_metadata?: { name?: string };
 }
 
 class QueueStore {
@@ -22,6 +21,12 @@ class QueueStore {
 	matchResult = $state<MatchResult | null>(null);
 	messages = $state<ChatMessage[]>([]);
 	searchTime = $state(0);
+	/** Optional project brief sent with a search. */
+	budget = $state<number | null>(null);
+	deadline = $state('');
+	brief = $state('');
+	/** Set while a "notify me" alert is waiting. */
+	alertActive = $state(false);
 	categories = $state<Category[]>([]);
 	loading = $state(false);
 	error = $state('');
@@ -29,41 +34,46 @@ class QueueStore {
 	private searchTimer: ReturnType<typeof setInterval> | null = null;
 	private _pollInterval: ReturnType<typeof setInterval> | null = null;
 	private realtimeUnsub: (() => void) | null = null;
-	private searchStartedAt = 0;
+	/** Bumped whenever a search starts or stops, so late responses are ignored. */
+	private searchId = 0;
+	private polling = false;
 	private supabase = createClient();
 
 	get selectedCategories() {
 		return this.categories.filter((c) => this.selectedCategoryIds.includes(c.id));
 	}
 
-	async initSession() {
-		const {
-			data: { session }
-		} = await this.supabase.auth.getSession();
-		if (session?.user) {
-			this.user = {
-				id: session.user.id,
-				name: session.user.user_metadata?.name ?? session.user.email?.split('@')[0] ?? 'User',
-				email: session.user.email!
-			};
-			this.step = 'role';
-			return true;
+	/** Mirrors the server-verified session into the store. */
+	syncSession(user: SessionUser | null | undefined, isAdmin: boolean) {
+		if (!user) {
+			if (this.user) this.clearUserState();
+			return;
 		}
-		return false;
+
+		this.isAdmin = isAdmin;
+		if (this.user?.id !== user.id) {
+			this.user = {
+				id: user.id,
+				name: user.user_metadata?.name ?? user.email?.split('@')[0] ?? 'User',
+				email: user.email ?? ''
+			};
+		} else if (user.user_metadata?.name && user.user_metadata.name !== this.user.name) {
+			this.user.name = user.user_metadata.name;
+		}
+		if (this.step === 'login' || this.step === 'signup') this.step = 'role';
 	}
 
 	async loadCategories() {
-		const { data } = await this.supabase
+		const { data, error } = await this.supabase
 			.from('categories')
 			.select('*')
 			.eq('status', 'approved')
 			.order('name');
-		if (data && data.length > 0) {
-			this.categories = data;
-		} else {
-			// Fallback so the picker still works if the DB isn't seeded yet
-			this.categories = fallbackCategories;
+		if (error) {
+			this.error = 'Could not load categories. Check your connection and reload.';
+			return;
 		}
+		this.categories = data ?? [];
 	}
 
 	async createCategory(input: { name: string; icon?: string; description?: string }) {
@@ -101,10 +111,12 @@ class QueueStore {
 	async startSearch() {
 		if (this.selectedCategoryIds.length === 0 || !this.role) return;
 
+		this.clearTimers();
+		const searchId = this.searchId;
 		this.error = '';
 		this.step = 'searching';
+		this.alertActive = false;
 		this.searchTime = 0;
-		this.searchStartedAt = Date.now();
 
 		this.searchTimer = setInterval(() => {
 			this.searchTime += 1;
@@ -116,29 +128,97 @@ class QueueStore {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					role: this.role,
-					category_ids: this.selectedCategoryIds
+					category_ids: this.selectedCategoryIds,
+					...this.briefPayload()
 				})
 			});
 
 			const data = await res.json().catch(() => ({}));
+
+			if (searchId !== this.searchId) {
+				// Cancelled while joining: make sure we don't stay in the queue.
+				if (this.step !== 'searching') void this.leaveQueue();
+				return;
+			}
+
+			if (!res.ok) {
+				this.failSearch(data.error ?? 'Could not start the search. Please try again.');
+				return;
+			}
 
 			if (data.matched) {
 				this.foundMatch(data.match);
 				return;
 			}
 
-			// 409 means we were already queued by an earlier search, so keep waiting.
-			// Any other failure means we never joined the queue - polling would spin
-			// forever, so stop and tell the user what went wrong.
-			if (!res.ok && res.status !== 409) {
-				this.failSearch(data.error ?? 'Could not start the search. Please try again.');
-				return;
-			}
-
 			this.beginPolling();
 		} catch {
-			this.failSearch('Could not reach the server. Check your connection and try again.');
+			if (searchId === this.searchId) {
+				this.failSearch('Could not reach the server. Check your connection and try again.');
+			}
 		}
+	}
+
+	private briefPayload() {
+		return {
+			budget: this.budget,
+			deadline: this.role === 'client' ? this.deadline : '',
+			brief: this.brief
+		};
+	}
+
+	/** Stays in the queue for a week; a match arrives as a notification and email. */
+	async notifyMe() {
+		if (this.selectedCategoryIds.length === 0 || !this.role) return;
+		this.clearTimers();
+		this.error = '';
+
+		try {
+			const res = await fetch('/api/queue/join', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					role: this.role,
+					category_ids: this.selectedCategoryIds,
+					notify: true,
+					...this.briefPayload()
+				})
+			});
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(data.error ?? 'Could not set up the alert');
+			if (data.matched) {
+				this.foundMatch(data.match);
+				return;
+			}
+			this.alertActive = true;
+			this.step = 'role';
+		} catch (err) {
+			this.failSearch(err instanceof Error ? err.message : 'Could not set up the alert');
+		}
+	}
+
+	async loadAlert() {
+		try {
+			const res = await fetch('/api/queue/status');
+			if (!res.ok) return;
+			const data = await res.json();
+			this.alertActive = Boolean(data.queueEntry?.notify);
+		} catch {
+			/* the banner is optional */
+		}
+	}
+
+	async cancelAlert() {
+		this.alertActive = false;
+		await this.leaveQueue();
+	}
+
+	/** Closes the current match and looks for someone else. */
+	async searchAgain() {
+		this.matchResult = null;
+		this.messages = [];
+		if (this.selectedCategoryIds.length) await this.startSearch();
+		else this.reset();
 	}
 
 	/** Stops every timer/subscription and returns to the category picker. */
@@ -149,6 +229,7 @@ class QueueStore {
 	}
 
 	private clearTimers() {
+		this.searchId += 1;
 		if (this.searchTimer) {
 			clearInterval(this.searchTimer);
 			this.searchTimer = null;
@@ -169,113 +250,75 @@ class QueueStore {
 	 * instead of waiting for the next tick.
 	 */
 	private beginPolling() {
-		this._pollInterval = setInterval(() => {
-			if (this.step !== 'searching') {
-				this.clearTimers();
-				return;
-			}
-			void this.pollOnce();
-		}, 2000);
-
-		this.realtimeUnsub = subscribeToInserts<MatchRow>('matches', undefined, () => {
-			if (this.step === 'searching') void this.pollOnce();
-		});
+		this._pollInterval = setInterval(() => void this.pollOnce(), 2000);
+		this.realtimeUnsub = subscribeToInserts('matches', undefined, () => void this.pollOnce());
 	}
 
 	private async pollOnce(): Promise<void> {
-		if (this.step !== 'searching') return;
+		if (this.step !== 'searching' || this.polling) return;
+		this.polling = true;
+		const searchId = this.searchId;
 
 		try {
-			// Actively try to find a match.
-			const matchRes = await fetch('/api/queue/match', { method: 'POST' });
-			const matchData = await matchRes.json();
+			const res = await fetch('/api/queue/match', { method: 'POST' });
+			const data = await res.json().catch(() => ({}));
+			if (searchId !== this.searchId) return;
 
-			if (matchData.matched && matchData.match) {
-				this.foundMatch({
-					matchedUserId: matchData.match.matchedUserId,
-					matchedName: matchData.match.matchedName,
-					role: matchData.match.role,
-					category: matchData.match.category,
-					chatId: matchData.match.chatId
-				});
-				return;
+			if (res.status === 401) {
+				this.failSearch('Your session expired. Please sign in again.');
+			} else if (data.matched && data.match) {
+				this.foundMatch(data.match);
+			} else if (data.expired) {
+				this.failSearch('Your search timed out. Start it again to rejoin the queue.');
 			}
-
-			// Also catch a match created by the other user's own search.
-			// Ignore matches that already existed when this search started,
-			// otherwise any past conversation would hijack a brand new search.
-			const checkRes = await fetch('/api/matches');
-			const checkData = await checkRes.json();
-
-			const fresh: MatchRow | undefined = Array.isArray(checkData.matches)
-				? checkData.matches.find(
-						(m: MatchRow) => new Date(m.created_at).getTime() >= this.searchStartedAt
-					)
-				: undefined;
-
-			if (!fresh) return;
-
-			const counterpart =
-				fresh.client_id === this.user?.id ? fresh.freelancer : fresh.client;
-
-			this.foundMatch({
-				matchedUserId: counterpart?.id ?? '',
-				matchedName: counterpart?.name ?? 'User',
-				role: this.role === 'client' ? 'freelancer' : 'client',
-				category: fresh.category,
-				chatId: fresh.id
-			});
 		} catch {
 			/* keep polling */
+		} finally {
+			this.polling = false;
 		}
 	}
 
 	private foundMatch(matchData: MatchResult) {
 		this.clearTimers();
 		this.matchResult = matchData;
+		this.messages = [];
 		this.step = 'matched';
 	}
 
 	async startChat() {
 		if (!this.matchResult) return;
+		this.error = '';
+		this.step = 'chatting';
+		await this.refreshChat();
+	}
+
+	/** Re-reads the thread; the fallback for when Realtime is unavailable. */
+	async refreshChat() {
+		const chatId = this.matchResult?.chatId;
+		if (!chatId) return;
 
 		try {
-			const res = await fetch(`/api/matches/${this.matchResult.chatId}/messages`);
+			const res = await fetch(`/api/matches/${chatId}/messages`);
+			if (!res.ok) return;
 			const data = await res.json();
-			this.messages = (data.messages ?? []).map((m: any) => ({
+			if (this.matchResult?.chatId !== chatId) return;
+
+			const server: ChatMessage[] = (data.messages ?? []).map((m: any) => ({
 				id: m.id,
 				sender: m.sender_id === this.user?.id ? 'me' : 'them',
 				text: m.text,
 				timestamp: new Date(m.created_at)
 			}));
+			this.messages = mergeMessages(this.messages, server);
 		} catch {
-			this.messages = [];
-		}
-
-		this.step = 'chatting';
-
-		if (this.messages.length === 0) {
-			const result = this.matchResult;
-			if (!result) return;
-			setTimeout(async () => {
-				try {
-					await fetch(`/api/matches/${result.chatId}/messages`, {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({
-							text: `Hello! I'm interested in your project for ${result.category.name}. Let's discuss the details!`
-						})
-					});
-				} catch {
-					/* ignore */
-				}
-			}, 500);
+			/* next tick retries */
 		}
 	}
 
-	async sendMessage(text: string) {
+	/** Resolves to false when the message could not be sent. */
+	async sendMessage(text: string): Promise<boolean> {
 		const trimmed = text.trim();
-		if (!trimmed || !this.matchResult) return;
+		if (!trimmed || !this.matchResult) return false;
 
 		const optimistic: ChatMessage = {
 			id: `pending-${crypto.randomUUID()}`,
@@ -293,8 +336,7 @@ class QueueStore {
 				body: JSON.stringify({ text: trimmed })
 			});
 			const data = await res.json().catch(() => ({}));
-			if (!res.ok) throw new Error(data.error ?? 'Message failed to send');
-			if (!data.message) throw new Error('Message failed to send');
+			if (!res.ok || !data.message) throw new Error(data.error ?? 'Message failed to send');
 
 			const persisted: ChatMessage = {
 				id: data.message.id,
@@ -302,37 +344,52 @@ class QueueStore {
 				text: data.message.text,
 				timestamp: new Date(data.message.created_at)
 			};
-			this.messages = this.messages.map((message) =>
-				message.id === optimistic.id ? persisted : message
-			);
+			// Realtime may have delivered it already.
+			this.messages = this.messages.some((m) => m.id === persisted.id)
+				? this.messages.filter((m) => m.id !== optimistic.id)
+				: this.messages.map((m) => (m.id === optimistic.id ? persisted : m));
+			return true;
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : 'Message failed to send';
 			this.messages = this.messages.filter((message) => message.id !== optimistic.id);
+			return false;
+		}
+	}
+
+	private async leaveQueue(keepAlerts = false) {
+		try {
+			await fetch('/api/queue/leave', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ keepAlerts })
+			});
+		} catch {
+			/* the entry expires on its own */
 		}
 	}
 
 	async cancelSearch() {
 		this.clearTimers();
-		try {
-			await fetch('/api/queue/leave', { method: 'POST' });
-		} catch {
-			/* ignore */
-		}
 		this.step = 'categories';
+		await this.leaveQueue();
 	}
 
 	async logout() {
 		this.clearTimers();
+		await this.leaveQueue(true);
 		await this.supabase.auth.signOut();
+		this.clearUserState();
+		// Drop the server-provided session, or the page would sign us straight back in.
+		await invalidateAll();
+	}
+
+	private clearUserState() {
+		this.reset();
 		this.user = null;
 		this.isAdmin = false;
 		this.step = 'login';
-		this.role = null;
-		this.selectedCategoryIds = [];
-		this.matchResult = null;
-		this.messages = [];
-		this.searchTime = 0;
-		this.error = '';
+		messenger.reset();
+		notifications.reset();
 	}
 
 	goToSignup() {
@@ -347,6 +404,10 @@ class QueueStore {
 		this.clearTimers();
 		this.step = 'role';
 		this.role = null;
+		this.budget = null;
+		this.deadline = '';
+		this.brief = '';
+		this.alertActive = false;
 		this.selectedCategoryIds = [];
 		this.matchResult = null;
 		this.messages = [];

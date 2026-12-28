@@ -36,6 +36,11 @@ export interface AdminStats {
 	waitingQueue: number;
 	pendingCategories: number;
 	recentMatches: RecentMatch[];
+	openReports: number;
+	/** Money currently held, in cents per currency. */
+	held: Record<string, number>;
+	/** New sign-ups and matches for each of the last 14 days, oldest first. */
+	daily: { date: string; users: number; matches: number }[];
 }
 
 export interface MatchResult {

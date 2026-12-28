@@ -2,20 +2,38 @@
 	import { messages } from '$lib/stores/messages.svelte';
 	import { initials } from '$lib/utils';
 	import EngagementPanel from '$lib/components/EngagementPanel.svelte';
+	import SafetyActions from '$lib/components/SafetyActions.svelte';
+	import MatchBrief from '$lib/components/MatchBrief.svelte';
 	import ReviewForm from '$lib/components/ReviewForm.svelte';
 	import { tick } from 'svelte';
 
 	let inputText = $state('');
 	let messagesEl: HTMLDivElement | null = $state(null);
-	let showDetails = $state(false);
+	let showEmoji = $state(false);
+	let toggled = $state<{ id: string; open: boolean } | null>(null);
 
 	const conversation = $derived(messages.activeConversation);
+	// Terms start open until agreed; the header button overrides per conversation.
+	const showDetails = $derived(
+		toggled && toggled.id === conversation?.id
+			? toggled.open
+			: conversation?.status !== 'confirmed'
+	);
+	const emojis = ['😊', '😂', '👍', '🙏', '🎉', '🔥', '✅', '👀', '💡', '🤝', '❤️', '🚀'];
 
 	function handleSend() {
 		if (!inputText.trim()) return;
 		messages.sendMessage(inputText);
 		inputText = '';
+		showEmoji = false;
 	}
+
+	// Drafts belong to one conversation.
+	$effect(() => {
+		void messages.activeConversationId;
+		inputText = '';
+		showEmoji = false;
+	});
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter' && !e.shiftKey) {
@@ -66,111 +84,140 @@
 			</button>
 
 			<div class="header-avatar-wrap">
-				<div class="header-avatar">
-					{initials(conversation.participantName)}
-				</div>
-				{#if conversation.online}
-					<span class="online-dot"></span>
+				{#if conversation.participantAvatar}
+					<img class="header-avatar" src={conversation.participantAvatar} alt="" />
+				{:else}
+					<div class="header-avatar">{initials(conversation.participantName)}</div>
 				{/if}
 			</div>
 
 			<div class="header-info">
 				<h3 class="header-name">{conversation.participantName}</h3>
 				<span class="header-status">
-					{#if conversation.online}
-						<span class="status-dot online"></span> Active now
-					{:else}
-						<span class="status-dot"></span> Offline
-					{/if}
+					{conversation.categoryIcon}
+					{conversation.category} · {conversation.status === 'confirmed'
+						? 'Agreed'
+						: 'Terms pending'}
 				</span>
 			</div>
 
 			<div class="header-actions">
-				{#if conversation.status === 'confirmed'}
-					<button
-						class="action-btn"
-						class:action-active={showDetails}
-						aria-label="Engagement terms"
-						onclick={() => (showDetails = !showDetails)}
-					>
-						📝
-					</button>
-				{/if}
+				<button
+					class="action-btn"
+					class:action-active={showDetails}
+					aria-expanded={showDetails}
+					onclick={() => (toggled = { id: conversation.id, open: !showDetails })}
+				>
+					📝 {showDetails ? 'Hide terms' : 'Terms'}
+				</button>
+				{#key conversation.id}
+					<SafetyActions
+						userId={conversation.participantId}
+						name={conversation.participantName}
+						matchId={conversation.id}
+						canSkip={conversation.status !== 'confirmed'}
+						onClosed={() => messages.removeConversation(conversation.id)}
+					/>
+				{/key}
 			</div>
 		</div>
 
-		{#if showDetails || conversation.status !== 'confirmed'}
-			<div class="details">
-				<EngagementPanel
-					matchId={conversation.id}
-					onStatusChange={(status) => messages.setConversationStatus(conversation.id, status)}
-				/>
-				{#if conversation.status === 'confirmed'}
-					<ReviewForm matchId={conversation.id} partnerName={conversation.participantName} />
-				{/if}
-			</div>
+		{#if showDetails}
+			{#key conversation.id}
+				<div class="details">
+					<MatchBrief matchId={conversation.id} />
+					<EngagementPanel
+						matchId={conversation.id}
+						onStatusChange={(status) => messages.setConversationStatus(conversation.id, status)}
+					/>
+					{#if conversation.status === 'confirmed'}
+						<ReviewForm matchId={conversation.id} partnerName={conversation.participantName} />
+					{/if}
+				</div>
+			{/key}
 		{/if}
 
-		{#if conversation.status === 'confirmed'}
-			<!-- Messages Area -->
-			<div class="messages-area" bind:this={messagesEl}>
-				{#each messages.messages as msg, i (msg.id)}
-					{#if shouldShowDate(i)}
-						<div class="date-divider">
-							<span class="date-label">{formatDay(msg.timestamp)}</span>
+		<!-- Messages Area -->
+		<div class="messages-area" bind:this={messagesEl}>
+			{#each messages.messages as msg, i (msg.id)}
+				{#if shouldShowDate(i)}
+					<div class="date-divider">
+						<span class="date-label">{formatDay(msg.timestamp)}</span>
+					</div>
+				{/if}
+
+				<div class="message-row" class:sent={msg.isMe} class:received={!msg.isMe}>
+					{#if !msg.isMe}
+						<div class="msg-avatar">
+							{initials(conversation.participantName)}
 						</div>
 					{/if}
 
-					<div class="message-row" class:sent={msg.isMe} class:received={!msg.isMe}>
-						{#if !msg.isMe}
-							<div class="msg-avatar">
-								{initials(conversation.participantName)}
-							</div>
-						{/if}
-
-						<div class="msg-content">
-							<div class="msg-bubble" class:sent-bubble={msg.isMe} class:received-bubble={!msg.isMe}>
-								<p class="msg-text">{msg.text}</p>
-							</div>
-							<span class="msg-time" class:time-sent={msg.isMe}>{formatTime(msg.timestamp)}</span>
+					<div class="msg-content">
+						<div class="msg-bubble" class:sent-bubble={msg.isMe} class:received-bubble={!msg.isMe}>
+							<p class="msg-text">{msg.text}</p>
 						</div>
+						{#if msg.id.startsWith('failed-')}
+							<button class="retry" onclick={() => messages.retry(msg.id)}>
+								Not sent. Tap to retry
+							</button>
+						{:else}
+							<span class="msg-time" class:time-sent={msg.isMe}>{formatTime(msg.timestamp)}</span>
+						{/if}
 					</div>
-				{/each}
-				{#if messages.error}
-					<p class="message-error" role="alert">{messages.error}</p>
-				{/if}
-			</div>
-
-			<!-- Input Area -->
-			<div class="chat-input-area">
-				<button class="input-action-btn" aria-label="Attach file">📎</button>
-				<button class="input-action-btn" aria-label="Send photo">🖼️</button>
-
-				<div class="input-wrap">
-					<input
-						type="text"
-						class="message-input"
-						placeholder="Aa"
-						bind:value={inputText}
-						onkeydown={handleKeydown}
-						aria-label="Type a message"
-					/>
-					<button class="emoji-btn" aria-label="Emoji">😊</button>
 				</div>
+			{/each}
+			{#if messages.messages.length === 0 && !messages.error}
+				<p class="thread-empty">No messages yet. Say hello and discuss the scope.</p>
+			{/if}
+			{#if messages.error}
+				<p class="message-error" role="alert">{messages.error}</p>
+			{/if}
+		</div>
 
-				{#if inputText.trim()}
-					<button class="send-btn" onclick={handleSend} aria-label="Send message">
-						<span class="send-icon">➤</span>
-					</button>
-				{:else}
-					<button class="input-action-btn" aria-label="Like">👍</button>
-				{/if}
-			</div>
-		{:else}
-			<div class="pending-chat">
-				<p>Chat opens here after both sides agree to the terms.</p>
+<!-- Input Area -->
+		{#if showEmoji}
+			<div class="emoji-picker">
+				{#each emojis as emoji}
+					<button onclick={() => (inputText += emoji)}>{emoji}</button>
+				{/each}
 			</div>
 		{/if}
+		<div class="chat-input-area">
+			<div class="input-wrap">
+				<input
+					type="text"
+					class="message-input"
+					placeholder="Write a message…"
+					bind:value={inputText}
+					onkeydown={handleKeydown}
+					aria-label="Type a message"
+					maxlength="4000"
+				/>
+				<button
+					class="emoji-btn"
+					aria-label="Emoji"
+					aria-expanded={showEmoji}
+					onclick={() => (showEmoji = !showEmoji)}
+				>
+					😊
+				</button>
+			</div>
+
+			{#if inputText.trim()}
+				<button class="send-btn" onclick={handleSend} aria-label="Send message">
+					<span class="send-icon">➤</span>
+				</button>
+			{:else}
+				<button
+					class="input-action-btn"
+					aria-label="Send a thumbs up"
+					onclick={() => messages.sendMessage('👍')}
+				>
+					👍
+				</button>
+			{/if}
+		</div>
 	</div>
 {:else}
 	<div class="no-conversation">
@@ -178,7 +225,7 @@
 			<span class="big-icon">💬</span>
 		</div>
 		<h3 class="no-chat-title">Your Messages</h3>
-		<p class="no-chat-desc">Send private messages to a friend or group</p>
+		<p class="no-chat-desc">Pick a match to discuss the work and agree the terms</p>
 	</div>
 {/if}
 
@@ -192,6 +239,8 @@
 
 	/* Header */
 	.chat-header {
+		position: relative;
+		z-index: 5;
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
@@ -250,18 +299,6 @@
 		font-family: var(--font-display);
 	}
 
-	.online-dot {
-		position: absolute;
-		bottom: 0;
-		right: 0;
-		width: 11px;
-		height: 11px;
-		border-radius: 50%;
-		background: var(--success);
-		border: 2.5px solid var(--bg-elevated);
-		box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
-	}
-
 	.header-info {
 		flex: 1;
 		min-width: 0;
@@ -278,23 +315,12 @@
 	}
 
 	.header-status {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-size: 0.72rem;
 		color: var(--text-3);
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-	}
-
-	.status-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--text-3);
-	}
-
-	.status-dot.online {
-		background: var(--success);
-		box-shadow: 0 0 6px rgba(52, 211, 153, 0.5);
+		display: block;
 	}
 
 	.header-actions {
@@ -304,13 +330,17 @@
 	}
 
 	.action-btn {
-		width: 36px;
 		height: 36px;
-		border-radius: 50%;
+		padding: 0 0.9rem;
+		border-radius: 999px;
 		background: var(--surface);
 		border: 1px solid var(--border);
+		color: var(--text-2);
 		cursor: pointer;
-		font-size: 0.9rem;
+		gap: 0.3rem;
+		font-size: 0.8rem;
+		font-weight: 600;
+		white-space: nowrap;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -331,8 +361,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.75rem;
-		padding: 0.9rem 1.25rem 0;
+		padding: 0.9rem 1.25rem;
 		flex-shrink: 0;
+		max-height: 55%;
+		overflow-y: auto;
+		border-bottom: 1px solid var(--border);
 	}
 
 	/* Messages Area */
@@ -606,16 +639,57 @@
 		to { opacity: 1; transform: scale(1); }
 	}
 
-	@media (max-width: 768px) {
+	img.header-avatar {
+		object-fit: cover;
+	}
+
+	.msg-text {
+		white-space: pre-wrap;
+	}
+
+	.thread-empty {
+		margin: auto;
+		color: var(--text-3);
+		font-size: 0.85rem;
+		text-align: center;
+	}
+
+	.retry {
+		background: none;
+		border: none;
+		color: var(--danger);
+		font-size: 0.7rem;
+		cursor: pointer;
+		text-align: right;
+	}
+
+	.emoji-picker {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem;
+		padding: 0.5rem 1rem;
+		border-top: 1px solid var(--border);
+	}
+
+	.emoji-picker button {
+		background: none;
+		border: none;
+		font-size: 1.3rem;
+		padding: 0.25rem 0.35rem;
+		cursor: pointer;
+		border-radius: 0.5rem;
+	}
+
+	.emoji-picker button:hover {
+		background: var(--surface);
+	}
+
+	@media (max-width: 760px) {
 		.back-btn {
 			display: flex;
 		}
 
-		.header-actions {
-			display: none;
-		}
-
-		.message-row {
+	.message-row {
 			max-width: 85%;
 		}
 

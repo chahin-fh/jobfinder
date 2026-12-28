@@ -10,6 +10,23 @@ async function countRows(query: any): Promise<number> {
 	return c ?? 0;
 }
 
+/** The last `n` UTC dates as YYYY-MM-DD, oldest first. */
+function dayKeys(n: number, now: number = Date.now()): string[] {
+	return Array.from({ length: n }, (_, i) =>
+		new Date(now - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10)
+	);
+}
+
+function dailyCounts(
+	days: string[],
+	users: { created_at: string }[],
+	matches: { created_at: string }[]
+) {
+	const count = (rows: { created_at: string }[], day: string) =>
+		rows.filter((r) => r.created_at.startsWith(day)).length;
+	return days.map((date) => ({ date, users: count(users, date), matches: count(matches, date) }));
+}
+
 /**
  * Load all admin dashboard stats from the database.
  * Shared by the dashboard page server and the /api/admin/stats endpoint.
@@ -48,7 +65,31 @@ export async function loadAdminStats(supabase: SupabaseClient): Promise<AdminSta
 		.order('created_at', { ascending: false })
 		.limit(5);
 
+	// These need migration 009; before it they simply read as empty.
+	const [reports, heldRows] = await Promise.all([
+		supabase.from('reports').select('*', { count: 'exact', head: true }).eq('status', 'open'),
+		supabase.from('payments').select('amount_cents, currency').eq('status', 'held')
+	]);
+	const held: Record<string, number> = {};
+	for (const row of heldRows.data ?? []) {
+		held[row.currency] = (held[row.currency] ?? 0) + Number(row.amount_cents);
+	}
+
+	const since = dayKeys(14);
+	const [newUsers, newMatches] = await Promise.all(
+		['profiles', 'matches'].map((table) =>
+			supabase
+				.from(table)
+				.select('created_at')
+				.gte('created_at', `${since[0]}T00:00:00Z`)
+				.limit(5000)
+		)
+	);
+
 	return {
+		openReports: reports.count ?? 0,
+		held,
+		daily: dailyCounts(since, newUsers.data ?? [], newMatches.data ?? []),
 		totalUsers,
 		clients,
 		freelancers,

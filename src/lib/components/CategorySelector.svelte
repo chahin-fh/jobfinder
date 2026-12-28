@@ -116,7 +116,7 @@
 				/>
 			</label>
 
-			<label class="field">
+			<div class="field" role="group" aria-label="Icon">
 				<span class="field-label">Icon</span>
 				<div class="icon-picker">
 					{#each iconChoices as icon}
@@ -137,7 +137,7 @@
 						maxlength="4"
 					/>
 				</div>
-			</label>
+			</div>
 
 			<label class="field">
 				<span class="field-label">Description</span>
@@ -162,6 +162,26 @@
 		</form>
 	{/if}
 
+	<div class="panel-card brief">
+		<h3>Project brief <span>optional</span></h3>
+		<div class="brief-row">
+			<label>
+				<span>{queue.role === 'client' ? 'Budget (USD)' : 'Minimum budget (USD)'}</span>
+				<input class="input" type="number" min="0" step="10" bind:value={queue.budget} />
+			</label>
+			{#if queue.role === 'client'}
+				<label>
+					<span>Deadline</span>
+					<input class="input" type="date" bind:value={queue.deadline} />
+				</label>
+			{/if}
+		</div>
+		<label>
+			<span>{queue.role === 'client' ? 'What do you need?' : 'What do you do best?'}</span>
+			<textarea class="input" rows="2" maxlength="300" bind:value={queue.brief}></textarea>
+		</label>
+	</div>
+
 	<button
 		class="find-btn"
 		disabled={queue.selectedCategoryIds.length === 0}
@@ -173,6 +193,38 @@
 </div>
 
 <style>
+	.brief {
+		max-width: 500px;
+		margin: 0 auto 1.5rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.7rem;
+	}
+
+	.brief h3 {
+		font-size: 0.95rem;
+	}
+
+	.brief h3 span {
+		font-weight: 400;
+		font-size: 0.75rem;
+		color: var(--text-3);
+	}
+
+	.brief label {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		font-size: 0.78rem;
+		color: var(--text-2);
+	}
+
+	.brief-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+		gap: 0.7rem;
+	}
+
 	.category-selector {
 		width: 100%;
 		animation: fadeIn 0.4s ease;
@@ -357,7 +409,8 @@
 		margin-bottom: 0.4rem;
 	}
 
-	.field input[type='text'] {
+	.field input[type='text'],
+	.icon-input {
 		width: 100%;
 		box-sizing: border-box;
 		background: rgba(6, 10, 23, 0.7);

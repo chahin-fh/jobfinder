@@ -2,6 +2,8 @@
 	import { queue } from '$lib/stores/queue.svelte';
 	import { subscribeToInserts } from '$lib/realtime';
 	import type { ChatMessage } from '$lib/types';
+	import SafetyActions from '$lib/components/SafetyActions.svelte';
+	import MatchBrief from '$lib/components/MatchBrief.svelte';
 	import EngagementPanel from '$lib/components/EngagementPanel.svelte';
 	import { tick } from 'svelte';
 
@@ -9,10 +11,24 @@
 	let showTerms = $state(false);
 	let messagesEl: HTMLDivElement | null = $state(null);
 
-	function handleSend() {
-		if (!inputText.trim()) return;
-		queue.sendMessage(inputText);
+	const openers = $derived(
+		queue.matchResult?.role === 'freelancer'
+			? [
+					`Hi! I have a ${queue.matchResult.category.name} project. Are you free this week?`,
+					'Could you share a few examples of your work?'
+				]
+			: [
+					`Hi! I can help with your ${queue.matchResult?.category.name} project. What do you need?`,
+					'What timeline and budget do you have in mind?'
+				]
+	);
+
+	async function handleSend() {
+		const text = inputText.trim();
+		if (!text) return;
 		inputText = '';
+		// Give the text back if it never left.
+		if (!(await queue.sendMessage(text)) && !inputText) inputText = text;
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -57,7 +73,12 @@
 			}
 		);
 
-		return () => unsubscribe();
+		const timer = setInterval(() => queue.refreshChat(), 4000);
+
+		return () => {
+			unsubscribe();
+			clearInterval(timer);
+		};
 	});
 
 	$effect(() => {
@@ -81,7 +102,6 @@
 				<div class="header-avatar">
 					{(queue.matchResult?.matchedName ?? '?').charAt(0).toUpperCase()}
 				</div>
-				<span class="online-dot"></span>
 			</div>
 			<div class="header-text">
 				<h3 class="header-name">{queue.matchResult?.matchedName}</h3>
@@ -91,18 +111,38 @@
 			</div>
 		</div>
 
-		<button class="confirm-btn" onclick={() => (showTerms = !showTerms)}>
-			{showTerms ? 'Hide terms' : '📝 Terms'}
-		</button>
+		<div class="head-actions">
+			<button class="confirm-btn" onclick={() => (showTerms = !showTerms)}>
+				{showTerms ? 'Hide terms' : '📝 Terms'}
+			</button>
+			{#if queue.matchResult}
+				<SafetyActions
+					userId={queue.matchResult.matchedUserId}
+					name={queue.matchResult.matchedName}
+					matchId={queue.matchResult.chatId}
+					canSkip
+					onClosed={() => queue.searchAgain()}
+				/>
+			{/if}
+		</div>
 	</div>
 
 	{#if showTerms}
 		<div class="terms-wrap">
+			<MatchBrief matchId={queue.matchResult?.chatId ?? ''} />
 			<EngagementPanel matchId={queue.matchResult?.chatId ?? ''} />
 		</div>
 	{/if}
 
 	<div class="messages-container" bind:this={messagesEl}>
+		{#if queue.messages.length === 0}
+			<div class="openers">
+				<p>Break the ice, then agree the terms together.</p>
+				{#each openers as opener}
+					<button onclick={() => (inputText = opener)}>{opener}</button>
+				{/each}
+			</div>
+		{/if}
 		{#each queue.messages as message (message.id)}
 			<div
 				class="message"
@@ -128,6 +168,7 @@
 				bind:value={inputText}
 				onkeydown={handleKeydown}
 				aria-label="Message"
+				maxlength="4000"
 			/>
 		</div>
 		<button class="send-btn" disabled={!inputText.trim()} onclick={handleSend} aria-label="Send message">
@@ -140,7 +181,7 @@
 	.chat-interface {
 		display: flex;
 		flex-direction: column;
-		height: min(70vh, 620px);
+		height: min(calc(100dvh - var(--nav-h) - var(--tabbar-h) - 2rem - 2px), 680px);
 		width: 100%;
 		max-width: 620px;
 		margin: 0 auto;
@@ -162,6 +203,7 @@
 		background: rgba(19, 28, 52, 0.7);
 		backdrop-filter: blur(10px);
 		position: relative;
+		z-index: 5;
 	}
 
 	.chat-header::after {
@@ -230,18 +272,6 @@
 		box-shadow: 0 0 16px -4px var(--gold-glow);
 	}
 
-	.online-dot {
-		position: absolute;
-		bottom: 0;
-		right: 0;
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--success);
-		border: 2px solid #0d1428;
-		box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
-	}
-
 	.header-text {
 		min-width: 0;
 	}
@@ -254,6 +284,10 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.message-text {
+		white-space: pre-wrap;
 	}
 
 	.header-category {
@@ -287,6 +321,42 @@
 
 	.terms-wrap {
 		padding: 0.9rem 1rem 0;
+		max-height: 60%;
+		overflow-y: auto;
+		flex-shrink: 0;
+	}
+
+	.head-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.openers {
+		margin: auto;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.6rem;
+		text-align: center;
+		color: var(--text-3);
+		font-size: 0.85rem;
+		max-width: 420px;
+	}
+
+	.openers button {
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		color: var(--text-2);
+		font: inherit;
+		padding: 0.6rem 0.9rem;
+		cursor: pointer;
+	}
+
+	.openers button:hover {
+		border-color: rgba(255, 215, 0, 0.45);
+		color: var(--text);
 	}
 
 	.messages-container {

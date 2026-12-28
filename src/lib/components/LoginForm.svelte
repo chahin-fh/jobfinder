@@ -9,7 +9,22 @@
 	let error = $state('');
 	let loading = $state(false);
 
+	let notice = $state('');
+
 	const supabase = createClient();
+
+	async function forgotPassword() {
+		error = '';
+		notice = '';
+		if (!email.trim()) { error = 'Type your email above first'; return; }
+
+		const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+			redirectTo: `${location.origin}/auth/callback?next=/reset-password`
+		});
+		if (resetError) { error = resetError.message; return; }
+		// Same message either way, so this can't be used to discover accounts.
+		notice = 'If that email has an account, a reset link is on its way. Open it in this browser.';
+	}
 
 	async function handleLogin() {
 		error = '';
@@ -31,18 +46,9 @@
 		}
 
 		if (data.user) {
-			queue.user = {
-				id: data.user.id,
-				name: data.user.user_metadata?.name ?? email.trim().split('@')[0],
-				email: data.user.email!
-			};
+			// The app page picks up the new session and moves on.
 			await invalidateAll();
-			queue.step = 'role';
 		}
-	}
-
-	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') handleLogin();
 	}
 </script>
 
@@ -74,7 +80,6 @@
 						type="email"
 						placeholder="you@example.com"
 						bind:value={email}
-						onkeydown={handleKeydown}
 						disabled={loading}
 						autocomplete="email"
 					/>
@@ -90,7 +95,6 @@
 						type={showPassword ? 'text' : 'password'}
 						placeholder="••••••••"
 						bind:value={password}
-						onkeydown={handleKeydown}
 						disabled={loading}
 						autocomplete="current-password"
 					/>
@@ -104,6 +108,12 @@
 					</button>
 				</div>
 			</div>
+
+			<button type="button" class="forgot" onclick={forgotPassword}>Forgot password?</button>
+
+			{#if notice}
+				<p class="notice" role="status">{notice}</p>
+			{/if}
 
 			<button type="submit" class="auth-btn" disabled={loading}>
 				{#if loading}
@@ -123,6 +133,27 @@
 </div>
 
 <style>
+	.forgot {
+		align-self: flex-end;
+		margin-top: -0.6rem;
+		background: none;
+		border: none;
+		color: var(--text-3);
+		font: inherit;
+		font-size: 0.8rem;
+		cursor: pointer;
+	}
+
+	.forgot:hover {
+		color: var(--gold);
+	}
+
+	.notice {
+		color: var(--success);
+		font-size: 0.82rem;
+		line-height: 1.5;
+	}
+
 	.auth-wrap {
 		width: 100%;
 		max-width: 420px;

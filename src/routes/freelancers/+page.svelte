@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import NotificationBell from '$lib/components/NotificationBell.svelte';
+	import AppNav from '$lib/components/AppNav.svelte';
+	import { onMount } from 'svelte';
 	import { initials } from '$lib/utils';
 	import { formatMoney } from '$lib/format';
 
@@ -31,13 +32,16 @@
 	let query = $state('');
 	let debounce: ReturnType<typeof setTimeout> | null = null;
 
-	const user = $derived($page.data.session?.user);
-
-	$effect(() => {
-		load('');
+	// `?q=` lets a shared profile link open straight onto that person.
+	onMount(() => {
+		query = $page.url.searchParams.get('q') ?? '';
+		load(query);
 	});
 
+	let latest = 0;
+
 	async function load(q: string) {
+		const request = ++latest;
 		loading = true;
 		error = '';
 
@@ -47,12 +51,12 @@
 			);
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error ?? 'Could not load the directory');
-			freelancers = data.freelancers ?? [];
+			if (request === latest) freelancers = data.freelancers ?? [];
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Could not load the directory';
 			freelancers = [];
 		} finally {
-			loading = false;
+			if (request === latest) loading = false;
 		}
 	}
 
@@ -71,42 +75,20 @@
 </svelte:head>
 
 <div class="page">
-	<nav class="top-nav">
-		<div class="nav-inner">
-			<a class="nav-logo" href="/app" title="Back to app">
-				<div class="nav-logo-badge">🔍</div>
-				<span class="nav-logo-text">JobFinder</span>
-			</a>
-
-			<div class="nav-tabs">
-				<a href="/freelancers" class="nav-tab active">🧑‍💻 Freelancers</a>
-				<a href="/messages" class="nav-tab">💬 Messages</a>
-				<a href="/app" class="nav-tab">🏠 Home</a>
-				<a href="/profile" class="nav-tab">👤 Profile</a>
-			</div>
-
-			<div class="nav-user">
-				<NotificationBell />
-				{#if user}
-					<div class="nav-avatar">{initials(user.user_metadata?.name ?? user.email ?? 'U')}</div>
-				{/if}
-			</div>
-		</div>
-	</nav>
+	<AppNav />
 
 	<main class="main">
 		<header class="page-head">
 			<h1 class="page-title">Browse freelancers</h1>
 			<p class="page-sub">
-				Every profile here is a real account. Skipping the queue is fine — start a search to get
-				matched with one of them.
+				Every profile here is a real account. Open one to see their work and invite them to chat.
 			</p>
 
 			<div class="search-wrap">
 				<span class="search-icon">🔍</span>
 				<input
 					type="search"
-					placeholder="Search by name, skill area or location…"
+					placeholder="Search by name, skill or location…"
 					value={query}
 					oninput={(e) => onSearch((e.currentTarget as HTMLInputElement).value)}
 					aria-label="Search freelancers"
@@ -132,7 +114,7 @@
 		{:else}
 			<div class="grid">
 				{#each freelancers as person (person.id)}
-					<article class="card">
+					<a class="card" href="/freelancers/{person.id}">
 						<div class="card-top">
 							{#if person.avatar_url}
 								<img class="avatar avatar-img" src={person.avatar_url} alt={person.name} />
@@ -180,7 +162,7 @@
 								{person.jobs_done ?? 0} job{(person.jobs_done ?? 0) === 1 ? '' : 's'} done
 							</span>
 						</div>
-					</article>
+					</a>
 				{/each}
 			</div>
 		{/if}
@@ -192,99 +174,7 @@
 		min-height: 100vh;
 		display: flex;
 		flex-direction: column;
-	}
-
-	.top-nav {
-		position: sticky;
-		top: 0;
-		z-index: 50;
-		background: rgba(6, 10, 23, 0.85);
-		backdrop-filter: blur(16px);
-		-webkit-backdrop-filter: blur(16px);
-		border-bottom: 1px solid var(--border);
-	}
-
-	.nav-inner {
-		max-width: 1200px;
-		margin: 0 auto;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 0.65rem 1.25rem;
-	}
-
-	.nav-logo {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		text-decoration: none;
-	}
-
-	.nav-logo-badge {
-		width: 36px;
-		height: 36px;
-		border-radius: 10px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 1.1rem;
-		background: linear-gradient(135deg, #ffd700, #ff9d2e);
-	}
-
-	.nav-logo-text {
-		font-family: var(--font-display);
-		font-size: 1.1rem;
-		font-weight: 700;
-		color: var(--text);
-	}
-
-	.nav-tabs {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-	}
-
-	.nav-tab {
-		padding: 0.5rem 0.9rem;
-		border-radius: 999px;
-		text-decoration: none;
-		font-size: 0.85rem;
-		font-weight: 500;
-		color: var(--text-3);
-		transition: all 0.2s ease;
-		white-space: nowrap;
-	}
-
-	.nav-tab:hover {
-		background: var(--surface);
-		color: var(--text-2);
-	}
-
-	.nav-tab.active {
-		background: rgba(91, 140, 255, 0.12);
-		color: #5b8cff;
-		font-weight: 600;
-	}
-
-	.nav-user {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-	}
-
-	.nav-avatar {
-		width: 34px;
-		height: 34px;
-		border-radius: 50%;
-		background: linear-gradient(135deg, #ffd700, #ffb800);
-		color: #0a0e1a;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 0.72rem;
-		font-weight: 700;
-		font-family: var(--font-display);
+		padding-bottom: var(--tabbar-h);
 	}
 
 	.main {
@@ -349,11 +239,12 @@
 
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 		gap: 1.1rem;
 	}
 
 	.card {
+		text-decoration: none;
 		display: flex;
 		flex-direction: column;
 		gap: 0.85rem;
@@ -534,9 +425,4 @@
 		font-size: 2rem;
 	}
 
-	@media (max-width: 860px) {
-		.nav-tabs .nav-tab:not(.active) {
-			display: none;
-		}
-	}
 </style>

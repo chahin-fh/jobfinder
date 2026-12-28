@@ -1,3 +1,4 @@
+import { cleanBrief } from './matching';
 import { describe, expect, it } from 'vitest';
 import { firstRow, matchPayload, type TryMatchRow } from './matching';
 
@@ -65,5 +66,23 @@ describe('matchPayload', () => {
 		expect(payload.category.name).toBe('General');
 		expect(payload.category.icon).toBe('💬');
 		expect(payload.category.description).toBe('');
+	});
+});
+
+describe('cleanBrief', () => {
+	it('keeps good values', () => {
+		expect(cleanBrief({ budget: '500', deadline: '2027-02-10', brief: ' hi ' })).toEqual({
+			budget: 500,
+			deadline: '2027-02-10',
+			brief: 'hi'
+		});
+	});
+
+	it('drops impossible dates and negative budgets', () => {
+		expect(cleanBrief({ budget: -5, deadline: '2027-02-31' })).toEqual({
+			budget: null,
+			deadline: null,
+			brief: ''
+		});
 	});
 });

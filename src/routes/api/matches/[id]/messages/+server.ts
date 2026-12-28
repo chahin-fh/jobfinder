@@ -18,13 +18,15 @@ export async function GET(event: RequestEvent) {
 		.from('chat_messages')
 		.select('id, match_id, sender_id, text, created_at')
 		.eq('match_id', match.id)
-		.order('created_at', { ascending: true });
+		.order('created_at', { ascending: false })
+		.limit(500);
 
 	if (error) {
 		return json({ error: error.message }, { status: 500 });
 	}
 
-	const rows = (data ?? []) as any[];
+	// Newest 500, shown oldest-first.
+	const rows = ((data ?? []) as any[]).reverse();
 	const names = await namesFor(
 		supabase,
 		rows.map((m) => m.sender_id)
@@ -55,6 +57,15 @@ export async function POST(event: RequestEvent) {
 		return json({ error: 'Message is too long' }, { status: 400 });
 	}
 
+	// Email only when a conversation (re)starts, not for every line of a live chat.
+	const { data: recent } = await supabase
+		.from('chat_messages')
+		.select('id')
+		.eq('match_id', match.id)
+		.eq('sender_id', user.id)
+		.gte('created_at', new Date(Date.now() - 10 * 60_000).toISOString())
+		.limit(1);
+
 	const { data, error } = await supabase
 		.from('chat_messages')
 		.insert({
@@ -66,15 +77,20 @@ export async function POST(event: RequestEvent) {
 		.single();
 
 	if (error) {
-		return json({ error: error.message }, { status: 500 });
+		// Row Level Security refuses closed, blocked and suspended conversations.
+		return error.code === '42501'
+			? json({ error: 'This conversation is closed' }, { status: 403 })
+			: json({ error: error.message }, { status: 500 });
 	}
 
 	// Best-effort email notification - a no-op until RESEND_API_KEY is set.
 	const senderName = user.user_metadata?.name ?? user.email?.split('@')[0] ?? 'Someone';
-	await emailMatchPartner(supabase, match.id, {
-		subject: `New message from ${senderName} on JobFinder`,
-		text: `${senderName} sent you a message:\n\n"${text.slice(0, 500)}"\n\nReply here: ${event.url.origin}/messages`
-	});
+	if (!recent?.length) {
+		await emailMatchPartner(supabase, match.id, {
+			subject: `New message from ${senderName} on JobFinder`,
+			text: `${senderName} sent you a message:\n\n"${text.slice(0, 500)}"\n\nReply here: ${event.url.origin}/messages?match=${match.id}`
+		});
+	}
 
 	return json({ message: { ...data, sender_name: senderName } });
 }

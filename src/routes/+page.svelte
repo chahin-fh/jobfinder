@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/stores';
-	import { invalidateAll } from '$app/navigation';
 	import { queue } from '$lib/stores/queue.svelte';
 	import NotificationBell from '$lib/components/NotificationBell.svelte';
 	import { categories as popularCategories } from '$lib/data/categories';
@@ -44,27 +43,14 @@
 	});
 
 	$effect(() => {
-		const session = $page.data.session;
-		if (session?.user) {
-			queue.isAdmin = $page.data.isAdmin === true;
-			if (!queue.user) {
-				queue.user = {
-					id: session.user.id,
-					name: session.user.user_metadata?.name ?? session.user.email?.split('@')[0] ?? 'User',
-					email: session.user.email!
-				};
-			}
-		}
+		const user = $page.data.user;
+		const isAdmin = $page.data.isAdmin === true;
+		untrack(() => queue.syncSession(user, isAdmin));
 	});
-
-
-	async function handleLogout() {
-		await queue.logout();
-		await invalidateAll();
-	}
 
 	// Scroll-reveal animation
 	function reveal(node: HTMLElement) {
+		node.classList.add('reveal');
 		if (typeof IntersectionObserver === 'undefined') {
 			node.classList.add('visible');
 			return;
@@ -253,13 +239,12 @@
 						<a class="admin-link" href="/dashboard">🛡️ Admin</a>
 					{/if}
 					<NotificationBell />
-					<a class="messages-icon-btn" href="/messages" title="Messages">💬</a>
-					<a class="messages-icon-btn" href="/freelancers" title="Browse freelancers">🧑‍💻</a>
+					<a class="btn-primary btn-sm" href="/app">Open app</a>
 					<a class="user-chip" href="/profile" title="View profile">
 						<div class="user-avatar">{initials(queue.user.name)}</div>
 						<span class="user-name">{queue.user.name}</span>
 					</a>
-					<button class="logout-btn" onclick={handleLogout}>Sign out</button>
+					<button class="logout-btn" onclick={() => queue.logout()}>Sign out</button>
 				{:else}
 					<a class="btn-ghost btn-sm" href="/app">Sign in</a>
 					<a class="btn-primary btn-sm" href="/app">Get started</a>
@@ -697,18 +682,6 @@
 	.section-index-link:focus-visible {
 		outline: 2px solid var(--gold);
 		outline-offset: 2px;
-	}
-
-	.directory-link a {
-		color: var(--text-2);
-		text-decoration: none;
-		font-size: 0.88rem;
-		font-weight: 500;
-		transition: color 0.2s ease;
-	}
-
-	.directory-link a:hover {
-		color: var(--text);
 	}
 
 	.section-index-tooltip {
@@ -1806,10 +1779,6 @@
 	/* ---------- Responsive ---------- */
 
 	@media (max-width: 960px) {
-		.directory-link {
-			display: none;
-		}
-
 		.steps-grid {
 			grid-template-columns: repeat(2, 1fr);
 		}
@@ -1891,26 +1860,32 @@
 			gap: 1.25rem;
 		}
 	}
-	.messages-icon-btn {
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 1.05rem;
-		background: var(--surface);
-		border: 1px solid var(--border);
-		text-decoration: none;
-		cursor: pointer;
-		transition: all 0.2s ease;
+
+	.section {
+		scroll-margin-top: 70px;
 	}
 
-	.messages-icon-btn:hover {
-		border-color: rgba(91, 140, 255, 0.5);
-		background: rgba(91, 140, 255, 0.1);
-		transform: translateY(-1px);
-		box-shadow: 0 4px 14px -4px rgba(91, 140, 255, 0.35);
+	/* The floating index would sit on top of the text on narrow screens. */
+	@media (max-width: 1240px) {
+		.section-index {
+			display: none;
+		}
 	}
 
+	@media (max-width: 600px) {
+		.landing-header .header-inner {
+			padding: 0.7rem 0.9rem;
+			gap: 0.6rem;
+		}
+
+		.landing-header .logo-tag,
+		.landing-header .user-chip,
+		.landing-header .logout-btn {
+			display: none;
+		}
+
+		.landing-header .header-right {
+			gap: 0.45rem;
+		}
+	}
 </style>

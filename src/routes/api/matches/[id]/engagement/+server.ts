@@ -42,6 +42,10 @@ export async function POST(event: RequestEvent) {
 	const match = await loadMatchForUser(supabase, event.params.id, user.id);
 	if (!match) return json({ error: 'Match not found' }, { status: 404 });
 
+	if (match.status === 'cancelled') {
+		return json({ error: 'This match was closed' }, { status: 400 });
+	}
+
 	const role = roleInMatch(match, user.id);
 	const body = await event.request.json().catch(() => ({}));
 	const action = body.action === 'agree' ? 'agree' : 'propose';
@@ -51,6 +55,8 @@ export async function POST(event: RequestEvent) {
 		.select('*')
 		.eq('match_id', match.id)
 		.maybeSingle();
+
+	const now = new Date().toISOString();
 
 	if (action === 'propose') {
 		const scope = typeof body.scope === 'string' ? body.scope.trim().slice(0, 2000) : '';
@@ -74,9 +80,10 @@ export async function POST(event: RequestEvent) {
 					currency,
 					status: 'proposed',
 					created_by: user.id,
-					agreed_by_client_at: null,
-					agreed_by_freelancer_at: null,
-					updated_at: new Date().toISOString()
+					// Proposing terms is signing them; the other side still has to.
+					agreed_by_client_at: role === 'client' ? now : null,
+					agreed_by_freelancer_at: role === 'freelancer' ? now : null,
+					updated_at: now
 				},
 				{ onConflict: 'match_id' }
 			)
@@ -98,7 +105,13 @@ export async function POST(event: RequestEvent) {
 		return json({ error: 'There is no proposal to agree to yet' }, { status: 400 });
 	}
 
-	const now = new Date().toISOString();
+	if (typeof body.updated_at === 'string' && body.updated_at !== existing.updated_at) {
+		return json(
+			{ error: 'The terms just changed. Review the new version before agreeing.' },
+			{ status: 409 }
+		);
+	}
+
 	const { patch, status, bothAgreed } = nextAgreement(existing, role, now);
 
 	const { data: engagement, error } = await supabase
@@ -113,7 +126,11 @@ export async function POST(event: RequestEvent) {
 	}
 
 	if (bothAgreed && match.status !== 'confirmed') {
-		await supabase.from('matches').update({ status: 'confirmed' }).eq('id', match.id);
+		const { error: confirmError } = await supabase
+			.from('matches')
+			.update({ status: 'confirmed' })
+			.eq('id', match.id);
+		if (confirmError) return json({ error: confirmError.message }, { status: 500 });
 	}
 
 	return json({ engagement, bothAgreed });

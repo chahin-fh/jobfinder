@@ -1,6 +1,15 @@
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { requireUser, unauthorized } from '$lib/server/auth';
-import { firstRow, matchPayload, type TryMatchRow } from '$lib/server/matching';
+import {
+	alertExpiry,
+	cleanBrief,
+	cleanCategoryIds,
+	firstRow,
+	matchPayload,
+	queueExpiry,
+	type TryMatchRow
+} from '$lib/server/matching';
+import { announceMatch } from '$lib/server/email';
 
 export async function POST(event: RequestEvent) {
 	const auth = await requireUser(event);
@@ -9,35 +18,49 @@ export async function POST(event: RequestEvent) {
 
 	const body = await event.request.json().catch(() => ({}));
 	const role = body.role === 'client' || body.role === 'freelancer' ? body.role : null;
-	const categoryIds: unknown = body.category_ids;
+	const categoryIds = cleanCategoryIds(body.category_ids);
 
-	if (!role || !Array.isArray(categoryIds) || categoryIds.length === 0) {
+	// "Notify me": the entry waits for days without the tab being open.
+	const notify = body.notify === true;
+
+	if (!role || categoryIds.length === 0) {
 		return json({ error: 'Role and category_ids are required' }, { status: 400 });
 	}
 
-	// Keep the stored profile in sync with the role the user just picked.
-	const { error: profileError } = await supabase.from('profiles').upsert(
-		{
-			id: user.id,
-			name: user.user_metadata?.name ?? user.email?.split('@')[0] ?? 'User',
-			role
-		},
-		{ onConflict: 'id' }
-	);
+	// Keep the stored role in sync without overwriting a name edited on the profile.
+	const { data: profile } = await supabase
+		.from('profiles')
+		.select('id, role, suspended_at')
+		.eq('id', user.id)
+		.maybeSingle();
+
+	if (profile?.suspended_at) {
+		return json({ error: 'Your account is suspended' }, { status: 403 });
+	}
+
+	const { error: profileError } = !profile
+		? await supabase.from('profiles').insert({
+				id: user.id,
+				name: user.user_metadata?.name ?? user.email?.split('@')[0] ?? 'User',
+				role
+			})
+		: profile.role !== role
+			? await supabase.from('profiles').update({ role }).eq('id', user.id)
+			: { error: null };
 
 	if (profileError) {
 		return json({ error: profileError.message }, { status: 500 });
 	}
 
-	const { data: existing } = await supabase
+	// A new search replaces any earlier one (which may hold other categories).
+	const { error: staleError } = await supabase
 		.from('queue_entries')
-		.select('id')
+		.update({ status: 'cancelled' })
 		.eq('user_id', user.id)
-		.eq('status', 'waiting')
-		.maybeSingle();
+		.eq('status', 'waiting');
 
-	if (existing) {
-		return json({ error: 'Already in queue' }, { status: 409 });
+	if (staleError) {
+		return json({ error: staleError.message }, { status: 500 });
 	}
 
 	const { data: queueEntry, error: queueError } = await supabase
@@ -45,7 +68,10 @@ export async function POST(event: RequestEvent) {
 		.insert({
 			user_id: user.id,
 			role,
-			category_ids: categoryIds
+			category_ids: categoryIds,
+			expires_at: notify ? alertExpiry() : queueExpiry(),
+			notify,
+			...cleanBrief(body)
 		})
 		.select()
 		.single();
@@ -55,8 +81,8 @@ export async function POST(event: RequestEvent) {
 	}
 
 	// All matching happens inside one atomic, server-side function: it respects
-	// RLS-safe privacy (no cross-user reads), skips locked rows and can't create
-	// a duplicate match for the same pair + category.
+	// RLS-safe privacy (no cross-user reads) and can't create a duplicate match
+	// for the same pair + category.
 	const { data: rows, error: matchError } = await supabase.rpc('try_match', {
 		p_user_id: user.id,
 		p_role: role,
@@ -69,6 +95,7 @@ export async function POST(event: RequestEvent) {
 
 	const matched = firstRow<TryMatchRow>(rows);
 	if (matched) {
+		await announceMatch(supabase, matched.match_id, event.url.origin);
 		return json({ matched: true, match: matchPayload(matched, role) });
 	}
 

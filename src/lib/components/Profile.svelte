@@ -59,21 +59,19 @@
 		memberSince?: string;
 	}
 
-	// Default seed used when a brand-new user opens their profile
+	// A new profile starts empty: anything pre-filled would show up in the public
+	// directory as if the user had written it.
 	const DEFAULT_PROFILE: Omit<ProfileData, 'name' | 'memberSince'> = {
-		title: 'Full-Stack Web Developer & UI Engineer',
+		title: '',
 		role: 'freelancer',
 		verified: false,
 		availability: 'Available now',
-		location: 'Berlin, Germany',
-		hourlyRate: 45,
-		bio: 'I design and build fast, accessible web products end-to-end — from the first frame to the final deploy. Tell me a bit about yourself and what you are looking for!',
+		location: '',
+		hourlyRate: 0,
+		bio: '',
 		stats: { jobs: 0, successRate: 0, responseTime: '1h', rating: 0 },
-		languages: ['English — Native'],
-		skills: [
-			{ name: 'Web Development', icon: '🌐', level: 90 },
-			{ name: 'UI / UX Design', icon: '🎨', level: 75 }
-		],
+		languages: [],
+		skills: [],
 		portfolio: [],
 		reviews: [],
 		avatar_url: null
@@ -142,13 +140,13 @@
 			: 0;
 		return {
 			name: p.name ?? 'User',
-			title: p.title ?? DEFAULT_PROFILE.title,
+			title: p.title ?? '',
 			role: p.role === 'client' ? 'client' : 'freelancer',
 			verified: Boolean(p.verified),
 			availability: p.availability || DEFAULT_PROFILE.availability,
-			location: p.location || DEFAULT_PROFILE.location,
+			location: p.location ?? '',
 			hourlyRate: Number(p.hourly_rate) || 0,
-			bio: p.bio || DEFAULT_PROFILE.bio,
+			bio: p.bio ?? '',
 			stats: {
 				jobs: Number(p.jobs_done) || 0,
 				successRate: Number(p.success_rate) || 0,
@@ -311,7 +309,9 @@
 
 	async function share() {
 		try {
-			await navigator.clipboard.writeText(window.location.href);
+			// /profile is private to you, so share the public profile.
+			const link = `${window.location.origin}/freelancers/${$page.data.session?.user?.id}`;
+			await navigator.clipboard.writeText(link);
 			showToast('Profile link copied');
 		} catch {
 			showToast('Could not copy link');
@@ -333,7 +333,6 @@
 </script>
 
 <div class="profile">
-	<span class="proto-badge">⚡ PROFILE — saved to your account</span>
 
 	{#if !loaded}
 		<div class="skeleton">
@@ -345,7 +344,7 @@
 		<div class="error-state">
 			<div class="error-icon">⚠️</div>
 			<p>{loadError}</p>
-			<a class="btn btn-primary" href="/">Back to app</a>
+			<a class="btn btn-primary" href="/app">Back to app</a>
 		</div>
 	{:else if profile}
 		<!-- ===================== HERO ===================== -->
@@ -396,10 +395,10 @@
 					{#if editing && draft}
 						<label class="edit-field">
 							<span class="field-label">Title</span>
-							<input type="text" bind:value={draft.title} maxlength="80" />
+							<input type="text" bind:value={draft.title} maxlength="80" placeholder="e.g. UI designer" />
 						</label>
 					{:else}
-						<p class="title">{profile.title}</p>
+						<p class="title">{profile.title || 'Add a headline so people know what you do'}</p>
 					{/if}
 
 					<div class="chip-row">
@@ -442,11 +441,11 @@
 					{#if editing && draft}
 						<label class="edit-field">
 							<span class="field-label">Location</span>
-							<input type="text" bind:value={draft.location} maxlength="60" />
+							<input type="text" bind:value={draft.location} maxlength="60" placeholder="City, country" />
 						</label>
 					{:else}
 						<p class="meta">
-							<span>📍 {profile.location}</span>
+							<span>📍 {profile.location || 'Location not set'}</span>
 							{#if profile.memberSince}
 								<span class="meta-sep">·</span>
 								<span>Member since {profile.memberSince}</span>
@@ -463,7 +462,9 @@
 						</button>
 					{:else}
 						<button class="btn btn-primary" onclick={startEdit}>✏️ Edit Profile</button>
-						<button class="btn btn-ghost" onclick={share}>🔗 Share</button>
+						{#if profile.role === 'freelancer'}
+							<button class="btn btn-ghost" onclick={share}>🔗 Share</button>
+						{/if}
 					{/if}
 				</div>
 			</div>
@@ -496,7 +497,9 @@
 							</div>
 						</label>
 					{:else}
-						<span class="stat-value">${profile.hourlyRate}<small>/hr</small></span>
+						<span class="stat-value">
+							{#if profile.hourlyRate > 0}${profile.hourlyRate}<small>/hr</small>{:else}—{/if}
+						</span>
 						<span class="stat-label">Hourly Rate</span>
 					{/if}
 				</div>
@@ -520,7 +523,13 @@
 					<div class="b-grid">
 						<label class="edit-field">
 							<span class="field-label">Bio</span>
-							<textarea class="bio-input" bind:value={draft.bio} rows="4" maxlength="600"></textarea>
+							<textarea
+								class="bio-input"
+								bind:value={draft.bio}
+								rows="4"
+								maxlength="600"
+								placeholder="What you do, and what you're looking for"
+							></textarea>
 						</label>
 						<p class="b-note">
 							Your <strong>verified badge</strong>, job count and rating are set by JobFinder from real
@@ -641,7 +650,7 @@
 					<div class="about-grid">
 						<div class="panel panel-bio">
 							<h3 class="panel-title">About</h3>
-							<p class="bio">{profile.bio}</p>
+							<p class="bio">{profile.bio || 'No bio yet. Hit Edit Profile to add one.'}</p>
 						</div>
 
 						<div class="side-column">
@@ -661,7 +670,7 @@
 							<div class="panel">
 								<h3 class="panel-title">Quick Facts</h3>
 								<ul class="facts">
-									<li><span>Experience</span><strong>{profile.stats.jobs > 0 ? `${Math.max(1, Math.round(profile.stats.jobs / 24))}+ years` : 'New'}</strong></li>
+									<li><span>Member since</span><strong>{profile.memberSince ?? '—'}</strong></li>
 									<li><span>Projects</span><strong>{profile.stats.jobs}</strong></li>
 									<li><span>Focus</span><strong>{profile.skills.length} skill areas</strong></li>
 								</ul>
@@ -772,21 +781,6 @@
 		position: relative;
 	}
 
-	.proto-badge {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		font-size: 0.72rem;
-		font-weight: 600;
-		letter-spacing: 0.8px;
-		text-transform: uppercase;
-		color: var(--gold);
-		background: rgba(255, 215, 0, 0.08);
-		border: 1px solid rgba(255, 215, 0, 0.3);
-		border-radius: 999px;
-		padding: 0.35rem 0.9rem;
-		margin-bottom: 1.25rem;
-	}
 
 	/* ---------- Skeleton / error ---------- */
 

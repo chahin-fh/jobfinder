@@ -1,12 +1,18 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { queue } from '$lib/stores/queue.svelte';
+	import DayChart from '$lib/components/DayChart.svelte';
+	import AdminUsers from '$lib/components/AdminUsers.svelte';
+	import AdminReports from '$lib/components/AdminReports.svelte';
+	import AdminPayments from '$lib/components/AdminPayments.svelte';
+	import { formatMoney } from '$lib/format';
 
 	let { data } = $props();
 
 	let pending = $state<Array<{ id: string; name: string; icon: string; description: string; requestedBy: string; createdAt: string }>>([]);
 	let busyId = $state<string | null>(null);
 	let toast = $state('');
+	let tab = $state<'overview' | 'users' | 'reports' | 'payments' | 'categories'>('overview');
 
 	async function loadPending() {
 		const res = await fetch('/api/admin/categories');
@@ -44,16 +50,33 @@
 		return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 	}
 
+	const heldText = $derived(
+		Object.entries(data.stats.held)
+			.map(([currency, cents]) => formatMoney(cents / 100, currency.toUpperCase()))
+			.join(' + ') || formatMoney(0)
+	);
+	const conversion = $derived(
+		data.stats.totalMatches
+			? `${Math.round((data.stats.confirmedMatches / data.stats.totalMatches) * 100)}%`
+			: '—'
+	);
+
 	let statCards = $derived([
-		{ label: 'Total Users', value: data.stats.totalUsers, icon: '👥' },
-		{ label: 'Clients', value: data.stats.clients, icon: '🧑‍💼' },
-		{ label: 'Freelancers', value: data.stats.freelancers, icon: '🛠️' },
-		{ label: 'Total Matches', value: data.stats.totalMatches, icon: '🤝' },
-		{ label: 'Confirmed', value: data.stats.confirmedMatches, icon: '✅' },
-		{ label: 'Chat Messages', value: data.stats.chatMessages, icon: '💬' },
-		{ label: 'Waiting in Queue', value: data.stats.waitingQueue, icon: '⏳' },
-		{ label: 'Pending Categories', value: data.stats.pendingCategories, icon: '📥' }
+		{ label: 'Users', value: data.stats.totalUsers, note: `${data.stats.clients} clients · ${data.stats.freelancers} freelancers` },
+		{ label: 'Matches', value: data.stats.totalMatches, note: `${data.stats.confirmedMatches} confirmed` },
+		{ label: 'Confirm rate', value: conversion, note: 'Matches that became agreements' },
+		{ label: 'Messages', value: data.stats.chatMessages, note: 'All time' },
+		{ label: 'Waiting now', value: data.stats.waitingQueue, note: 'Searching or on alert' },
+		{ label: 'Held payments', value: heldText, note: 'Not yet released' }
 	]);
+
+	const tabs = $derived([
+		{ id: 'overview', label: 'Overview', count: 0 },
+		{ id: 'users', label: 'Users', count: 0 },
+		{ id: 'reports', label: 'Reports', count: data.stats.openReports },
+		{ id: 'payments', label: 'Payments', count: 0 },
+		{ id: 'categories', label: 'Categories', count: pending.length }
+	] as const);
 
 	const statusLabel: Record<string, string> = {
 		chatting: 'Chatting',
@@ -96,21 +119,56 @@
 			</div>
 		{/if}
 
+		<h1 class="page-title">Admin</h1>
+		<nav class="tabs" aria-label="Admin sections">
+			{#each tabs as item}
+				<button class="tab" class:active={tab === item.id} onclick={() => (tab = item.id)}>
+					{item.label}
+					{#if item.count > 0}<span class="count-badge">{item.count}</span>{/if}
+				</button>
+			{/each}
+		</nav>
+
+		{#if tab === 'users'}
+			<AdminUsers />
+		{:else if tab === 'reports'}
+			<AdminReports onChange={() => invalidateAll()} />
+		{:else if tab === 'payments'}
+			<AdminPayments onChange={() => invalidateAll()} />
+		{/if}
+
+		{#if tab === 'overview'}
+		{#if data.stats.openReports > 0 || pending.length > 0}
+			<div class="todo">
+				<strong>Needs your attention:</strong>
+				{#if data.stats.openReports > 0}
+					<button class="btn" onclick={() => (tab = 'reports')}>{data.stats.openReports} open report(s)</button>
+				{/if}
+				{#if pending.length > 0}
+					<button class="btn" onclick={() => (tab = 'categories')}>{pending.length} category request(s)</button>
+				{/if}
+			</div>
+		{/if}
 		<section class="section">
-			<h1 class="page-title">Site Reports</h1>
-			<p class="page-subtitle">A live overview of activity across JobFinder.</p>
 
 			<div class="stats-grid">
 				{#each statCards as card}
 					<div class="stat-card">
-						<div class="stat-icon">{card.icon}</div>
-						<div class="stat-value">{card.value}</div>
 						<div class="stat-label">{card.label}</div>
+						<div class="stat-value">{card.value}</div>
+						<div class="stat-note">{card.note}</div>
 					</div>
 				{/each}
 			</div>
 		</section>
 
+		<div class="charts section">
+			<DayChart title="New users" points={data.stats.daily.map((d) => ({ date: d.date, value: d.users }))} />
+			<DayChart title="New matches" points={data.stats.daily.map((d) => ({ date: d.date, value: d.matches }))} />
+		</div>
+		{/if}
+
+		{#if tab === 'categories'}
 		<section class="section">
 			<h2 class="section-title">
 				Pending Category Requests
@@ -158,6 +216,9 @@
 			{/if}
 		</section>
 
+		{/if}
+
+		{#if tab === 'overview'}
 		<section class="section">
 			<h2 class="section-title">Recent Matches</h2>
 
@@ -183,6 +244,7 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 	</main>
 </div>
 
@@ -327,11 +389,6 @@
 		margin-bottom: 0.4rem;
 	}
 
-	.page-subtitle {
-		color: var(--text-2);
-		margin-bottom: 1.75rem;
-	}
-
 	.section-title {
 		display: flex;
 		align-items: center;
@@ -353,7 +410,7 @@
 
 	.stats-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+		grid-template-columns: repeat(3, 1fr);
 		gap: 1rem;
 	}
 
@@ -371,9 +428,54 @@
 		transform: translateY(-2px);
 	}
 
-	.stat-icon {
-		font-size: 1.5rem;
-		margin-bottom: 0.5rem;
+	.stat-note {
+		font-size: 0.72rem;
+		color: var(--text-3);
+		margin-top: 0.3rem;
+	}
+
+	.tabs {
+		display: flex;
+		gap: 0.25rem;
+		overflow-x: auto;
+		border-bottom: 1px solid var(--border);
+		margin: 1rem 0 1.75rem;
+	}
+
+	.tab {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		background: none;
+		border: none;
+		border-bottom: 2px solid transparent;
+		color: var(--text-2);
+		font: inherit;
+		font-size: 0.9rem;
+		font-weight: 600;
+		padding: 0.6rem 0.9rem;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.tab.active {
+		color: var(--gold);
+		border-bottom-color: var(--gold);
+	}
+
+	.todo {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.6rem;
+		margin-bottom: 1.5rem;
+		font-size: 0.85rem;
+	}
+
+	.charts {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+		gap: 1rem;
 	}
 
 	.stat-value {
@@ -614,6 +716,19 @@
 	}
 
 	@media (max-width: 640px) {
+		.logo-tag {
+			display: none;
+		}
+
+		.header-right a,
+		.header-right button {
+			white-space: nowrap;
+		}
+
+		.stats-grid {
+			grid-template-columns: repeat(2, 1fr);
+		}
+
 		.request-card {
 			flex-direction: column;
 			align-items: flex-start;
